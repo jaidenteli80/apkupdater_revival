@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,6 +28,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -239,12 +242,6 @@ fun Settings(viewModel: SettingsViewModel) = LazyColumn {
 			icon = R.drawable.ic_gitlab
 		)
 		SwitchSetting(
-			checked = viewModel.getUseApkMirror(),
-			onCheckedChange = { viewModel.setUseApkMirror(it) },
-			text = stringResource(R.string.source_apkmirror),
-			icon = R.drawable.ic_apkmirror
-		)
-		SwitchSetting(
 			checked = viewModel.getUseFdroid(),
 			onCheckedChange = { viewModel.setUseFdroid(it) },
 			text = stringResource(R.string.source_fdroid),
@@ -267,12 +264,6 @@ fun Settings(viewModel: SettingsViewModel) = LazyColumn {
 			onCheckedChange = { viewModel.setUseApkPure(it) },
 			text = stringResource(R.string.source_apkpure),
 			icon = R.drawable.ic_apkpure
-		)
-		SwitchSetting(
-			checked = viewModel.getUsePlay(),
-			onCheckedChange = { viewModel.setUsePlay(it) },
-			text = stringResource(R.string.source_play) + " (Alpha)",
-			icon = R.drawable.ic_play
 		)
 	}
 

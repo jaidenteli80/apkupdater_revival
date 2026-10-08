@@ -17,6 +17,7 @@ import com.apkupdater.util.UpdatesNotification
 import com.apkupdater.worker.UpdatesWorker
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.aurora.gplayapi.data.models.AuthData
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +43,25 @@ class SettingsViewModel(
 	private val _actionState = MutableStateFlow<ActionState>(ActionState.Idle)
 	val actionState: StateFlow<ActionState> = _actionState.asStateFlow()
 
+	private val _showPlaySignIn = MutableStateFlow(false)
+	val showPlaySignIn: StateFlow<Boolean> = _showPlaySignIn.asStateFlow()
+
+	fun openPlaySignIn() {
+		_showPlaySignIn.value = true
+	}
+
+	fun closePlaySignIn() {
+		_showPlaySignIn.value = false
+	}
+
+	fun savePlayAccount(email: String, token: String) {
+		prefs.playAuthData.put(AuthData(email, token))
+		_showPlaySignIn.value = false
+		_actionState.value = ActionState.Success("Google Play Account Saved ($email)")
+	}
+
+	fun getPlayAccountEmail(): String = prefs.playAuthData.get().email
+
 	fun setPortraitColumns(n: Int) = prefs.portraitColumns.put(n)
 	fun getPortraitColumns() = prefs.portraitColumns.get()
 	fun setLandscapeColumns(n: Int) = prefs.landscapeColumns.put(n)
@@ -56,8 +76,6 @@ class SettingsViewModel(
 	fun getIgnorePreRelease() = prefs.ignorePreRelease.get()
 	fun getUseSafeStores() = prefs.useSafeStores.get()
 	fun setUseSafeStores(b: Boolean) = prefs.useSafeStores.put(b)
-	fun getUseApkMirror() = prefs.useApkMirror.get()
-	fun setUseApkMirror(b: Boolean) = prefs.useApkMirror.put(b)
 	fun getUseFdroid() = prefs.useFdroid.get()
 	fun setUseFdroid(b: Boolean) = prefs.useFdroid.put(b)
 	fun getUseIzzy() = prefs.useIzzy.get()
@@ -70,8 +88,6 @@ class SettingsViewModel(
 	fun setUseAptoide(b: Boolean) = prefs.useAptoide.put(b)
 	fun getUseApkPure() = prefs.useApkPure.get()
 	fun setUseApkPure(b: Boolean) = prefs.useApkPure.put(b)
-	fun getUsePlay() = prefs.usePlay.get()
-	fun setUsePlay(b: Boolean) = prefs.usePlay.put(b)
 	fun getAndroidTvUi() = prefs.androidTvUi.get()
 	fun setAndroidTvUi(b: Boolean) = prefs.androidTvUi.put(b)
 	fun getEnableAlarm() = prefs.enableAlarm.get()
