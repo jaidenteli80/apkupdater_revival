@@ -5,7 +5,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import com.apkupdater.di.mainModule
+import com.apkupdater.di. mainModule
 import com.topjohnwu.superuser.Shell
 import okhttp3.OkHttpClient
 import org.koin.android.ext.koin.androidContext

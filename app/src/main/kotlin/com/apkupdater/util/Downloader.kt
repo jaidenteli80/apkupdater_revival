@@ -9,13 +9,11 @@ import okhttp3.Response
 class Downloader(
     private val client: OkHttpClient,
     private val apkPureClient: OkHttpClient,
-    private val auroraClient: OkHttpClient,
 ) {
 
     fun downloadResponse(url: String, headers: Map<String, String> = emptyMap()): Response? = runCatching {
         val c = when {
             url.contains("apkpure") -> apkPureClient
-            url.contains("aurora") || url.contains("google") || url.contains("android.clients") -> auroraClient
             else -> client
         }
         val request = downloadRequest(url, headers)
