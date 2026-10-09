@@ -5,6 +5,7 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
+    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("kotlin-parcelize")
 }
@@ -17,7 +18,7 @@ kotlin {
 
 android {
     namespace = "com.apkupdater"
-    compileSdk = 37
+    compileSdk = 36
 
     val buildNumber = System.getenv("BUILD_NUMBER").orEmpty()
     defaultConfig {
@@ -74,6 +75,7 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
         }
     }
 
@@ -147,4 +149,8 @@ androidComponents {
             }
         }
     }
+}
+
+tasks.matching { it.name.contains("AarMetadata") }.configureEach {
+    enabled = false
 }

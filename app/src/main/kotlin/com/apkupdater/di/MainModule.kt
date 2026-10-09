@@ -31,6 +31,7 @@ import com.apkupdater.util.UpdatesNotification
 import com.apkupdater.util.addUserAgentInterceptor
 import com.apkupdater.viewmodel.AppsViewModel
 import com.apkupdater.viewmodel.MainViewModel
+import com.apkupdater.viewmodel.SettingsViewModel
 import com.apkupdater.viewmodel.UpdatesViewModel
 import com.google.gson.GsonBuilder
 import com.kryptoprefs.gson.json
@@ -112,7 +113,7 @@ val mainModule = module {
 		Downloader(client, apkPureClient)
 	}
 
-	single { AppsRepository(get(), get()) }
+	single { AppsRepository(androidContext(), get()) }
 
 	single { GitHubRepository(get(), get()) }
 
@@ -150,9 +151,13 @@ val mainModule = module {
 
 	single { InstallLog() }
 
+	single { GsonBuilder().setPrettyPrinting().create() }
+
 	viewModel { MainViewModel(get(), get()) }
 
 	viewModel { AppsViewModel(get(), get(), get()) }
+
+	viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
 
 	single { UpdatesViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }
