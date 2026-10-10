@@ -223,14 +223,7 @@ abstract class InstallViewModel(
                 installLog.log("Error: Unsupported link for $packageName")
             }
             is Link.Url -> {
-                var downloadUrl = link.link
-                if (downloadUrl.contains("apkmirror.com", ignoreCase = true)) {
-                    installLog.log("Resolving direct APK download link from ApkMirror for $packageName")
-                    downloadUrl = withContext(Dispatchers.IO) {
-                        resolveApkMirrorDownloadUrl(downloadUrl) ?: downloadUrl
-                    }
-                }
-
+                val downloadUrl = link.link
                 val response = downloader.downloadResponse(downloadUrl)
                 val contentLength = response?.body?.contentLength() ?: -1L
                 val totalSize = if (contentLength > 0) contentLength else (link.size.takeIf { it > 0 } ?: (15 * 1024 * 1024L))
@@ -272,38 +265,8 @@ abstract class InstallViewModel(
     open fun cancelInstall(id: Int): Job {
         installJobs[id]?.cancel()
         return viewModelScope.launch {
-            // Placeholder, actual implementation in subclasses will update UI
+            // Placeholder
         }
-    }
-
-    private fun resolveApkMirrorDownloadUrl(pageUrl: String): String? {
-        return runCatching {
-            var doc = Jsoup.connect(pageUrl)
-                .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36")
-                .get()
-            
-            var downloadHref = doc.select("a.downloadButton").attr("href")
-            if (downloadHref.isEmpty()) {
-                downloadHref = doc.select("a[href*=-apk-download/]").attr("href")
-            }
-            if (downloadHref.isNotEmpty()) {
-                val fullUrl = if (downloadHref.startsWith("http")) downloadHref else "https://www.apkmirror.com$downloadHref"
-                doc = Jsoup.connect(fullUrl)
-                    .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36")
-                    .get()
-            }
-
-            var keyUrl = doc.select("a[href*=/download.php]").attr("href")
-            if (keyUrl.isEmpty()) {
-                keyUrl = doc.select("a[href*=/download/]").attr("href")
-            }
-            if (keyUrl.isNotEmpty()) {
-                if (!keyUrl.startsWith("http")) keyUrl = "https://www.apkmirror.com$keyUrl"
-                keyUrl
-            } else {
-                pageUrl
-            }
-        }.getOrNull()
     }
 
     protected abstract fun sendInstallSnack(log: AppInstallStatus)
