@@ -51,11 +51,13 @@ class AppsRepository(
 
 	@Suppress("DEPRECATION")
 	private fun getInstallerPackageName(packageName: String): String {
-		return if (Build.VERSION.SDK_INT < 30) {
-			context.packageManager.getInstallerPackageName(packageName).orEmpty()
-		} else {
-			context.packageManager.getInstallSourceInfo(packageName).installingPackageName.orEmpty()
-		}
+		return runCatching {
+			if (Build.VERSION.SDK_INT < 30) {
+				context.packageManager.getInstallerPackageName(packageName).orEmpty()
+			} else {
+				context.packageManager.getInstallSourceInfo(packageName).installingPackageName.orEmpty()
+			}
+		}.getOrDefault("")
 	}
 
 	// Checks if Play Store or Amazon Store
