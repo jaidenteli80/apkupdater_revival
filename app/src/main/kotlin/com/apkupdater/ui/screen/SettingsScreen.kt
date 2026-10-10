@@ -239,12 +239,6 @@ fun Settings(viewModel: SettingsViewModel) = LazyColumn {
 			icon = R.drawable.ic_gitlab
 		)
 		SwitchSetting(
-			checked = viewModel.getUseApkMirror(),
-			onCheckedChange = { viewModel.setUseApkMirror(it) },
-			text = stringResource(R.string.source_apkmirror),
-			icon = R.drawable.ic_apkmirror
-		)
-		SwitchSetting(
 			checked = viewModel.getUseFdroid(),
 			onCheckedChange = { viewModel.setUseFdroid(it) },
 			text = stringResource(R.string.source_fdroid),
@@ -267,12 +261,6 @@ fun Settings(viewModel: SettingsViewModel) = LazyColumn {
 			onCheckedChange = { viewModel.setUseApkPure(it) },
 			text = stringResource(R.string.source_apkpure),
 			icon = R.drawable.ic_apkpure
-		)
-		SwitchSetting(
-			checked = viewModel.getUsePlay(),
-			onCheckedChange = { viewModel.setUsePlay(it) },
-			text = stringResource(R.string.source_play) + " (Alpha)",
-			icon = R.drawable.ic_play
 		)
 	}
 

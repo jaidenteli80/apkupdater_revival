@@ -120,11 +120,8 @@ fun SwitchSetting(
     text: String,
     @DrawableRes icon: Int = R.drawable.ic_system
 ) {
-    var state by remember(checked) { mutableStateOf(checked) }
     Box (Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 16.dp).clickable {
-        val newState = !state
-        state = newState
-        onCheckedChange(newState)
+        onCheckedChange(!checked)
     }) {
         Row(Modifier.align(CenterStart)) {
             Icon(
@@ -135,11 +132,8 @@ fun SwitchSetting(
             Text(text, Modifier.align(CenterVertically))
         }
         Switch(
-            checked = state,
-            onCheckedChange = {
-                state = it
-                onCheckedChange(it)
-            },
+            checked = checked,
+            onCheckedChange = onCheckedChange,
             modifier = Modifier.align(CenterEnd)
         )
     }

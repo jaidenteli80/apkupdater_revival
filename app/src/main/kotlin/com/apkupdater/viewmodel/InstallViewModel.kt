@@ -3,6 +3,7 @@ package com.apkupdater.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.apkupdater.BuildConfig
 import com.apkupdater.R
 import com.apkupdater.data.ui.AppInstallProgress
 import com.apkupdater.data.ui.AppInstallStatus
@@ -24,10 +25,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
-import java.io.File
 import java.util.concurrent.ConcurrentHashMap
-
-import com.apkupdater.BuildConfig
 
 sealed class InstallDialogState {
     data object Idle : InstallDialogState()
@@ -124,6 +122,10 @@ abstract class InstallViewModel(
     }
 
     fun install(update: AppUpdate, availableUpdates: List<AppUpdate> = emptyList()) {
+        installDirectly(update, availableUpdates)
+    }
+
+    fun installDirectly(update: AppUpdate, availableUpdates: List<AppUpdate> = emptyList()) {
         installLog.log("Update clicked for ${update.name}")
         installNames[update.id] = update.name
 
@@ -219,45 +221,6 @@ abstract class InstallViewModel(
             Link.Empty -> { 
                 Log.e("InstallViewModel", "downloadAndInstall: Unsupported.")
                 installLog.log("Error: Unsupported link for $packageName")
-            }
-            is Link.Play -> {
-                val (files, headers) = link.getInstallFiles()
-                val totalSize = files.sumOf { it.size }.coerceAtLeast(1L)
-                installLog.emitProgress(AppInstallProgress(id, 0L, totalSize))
-                
-                val tempFiles = mutableListOf<File>()
-                var currentProgress = 0L
-                try {
-                    val baseDir = installer.getContext().externalCacheDir ?: installer.getContext().cacheDir
-                    val downloadDir = File(baseDir, "installer_cache").apply { mkdirs() }
-                    
-                    files.forEachIndexed { index, file ->
-                        val response = downloader.downloadResponse(file.url, headers)
-                            ?: throw Exception("Failed to download split $index")
-                        
-                        val tempFile = File(downloadDir, "${packageName}_${index}_${System.currentTimeMillis()}.apk")
-                        tempFiles.add(tempFile)
-                        
-                        val buffer = ByteArray(128 * 1024)
-                        response.body.byteStream().use { input ->
-                            tempFile.outputStream().use { output ->
-                                var bytes = input.read(buffer)
-                                while (bytes >= 0) {
-                                    output.write(buffer, 0, bytes)
-                                    currentProgress += bytes
-                                    val dynamicTotal = if (currentProgress > totalSize) currentProgress * 2 else totalSize
-                                    installLog.emitProgress(AppInstallProgress(id, currentProgress, dynamicTotal))
-                                    bytes = input.read(buffer)
-                                }
-                                output.flush()
-                            }
-                        }
-                    }
-                    installLog.emitProgress(AppInstallProgress(id, currentProgress, currentProgress))
-                    installer.install(id, packageName, tempFiles)
-                } finally {
-                    tempFiles.forEach { it.delete() }
-                }
             }
             is Link.Url -> {
                 var downloadUrl = link.link

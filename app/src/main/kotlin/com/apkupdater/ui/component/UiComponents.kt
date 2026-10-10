@@ -2,13 +2,19 @@ package com.apkupdater.ui.component
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
@@ -22,6 +28,26 @@ import com.apkupdater.util.clickableNoRipple
 import com.apkupdater.util.getAppName
 import org.koin.compose.koinInject
 
+@Composable
+fun GlassContainer(
+	modifier: Modifier = Modifier,
+	shape: Shape = RoundedCornerShape(20.dp),
+	content: @Composable ColumnScope.() -> Unit
+) {
+	Surface(
+		modifier = modifier
+			.clip(shape)
+			.liquidGlass(),
+		color = Color.Transparent,
+		tonalElevation = 8.dp,
+		shadowElevation = 12.dp,
+		shape = shape
+	) {
+		Column(modifier = Modifier.padding(12.dp)) {
+			content()
+		}
+	}
+}
 
 @Composable
 fun AppImage(app: AppInstalled, onIgnore: (String) -> Unit = {}) = Box {
@@ -59,7 +85,6 @@ fun UpdateImage(app: AppUpdate, onInstall: (Link) -> Unit = {}) = Box {
 	)
 }
 
-
 @Composable
 fun SearchImage(app: AppUpdate, onInstall: (Link) -> Unit = {}) = Box {
 	val uriHandler = LocalUriHandler.current
@@ -86,29 +111,30 @@ fun SearchImage(app: AppUpdate, onInstall: (Link) -> Unit = {}) = Box {
 }
 
 @Composable
-fun InstalledItem(app: AppInstalled, onIgnore: (String) -> Unit = {}) = Column(
+fun InstalledItem(app: AppInstalled, onIgnore: (String) -> Unit = {}) = GlassContainer(
 	modifier = Modifier.alpha(if (app.ignored) 0.5f else 1f)
 ) {
 	AppImage(app, onIgnore)
-	Column(Modifier.padding(top = 4.dp)) {
+	Column(Modifier.padding(top = 6.dp)) {
 		ScrollableText { SmallText(app.packageName) }
 		MediumTitle(app.name)
 	}
 }
 
 @Composable
-fun UpdateItem(app: AppUpdate, onInstall: (Link) -> Unit = {}) = Column {
+fun UpdateItem(app: AppUpdate, onInstall: (Link) -> Unit = {}) = GlassContainer {
 	UpdateImage(app, onInstall)
-	Column(Modifier.padding(top = 4.dp)) {
+	Column(Modifier.padding(top = 6.dp)) {
 		ScrollableText { SmallText(app.packageName) }
 		MediumTitle(app.name.ifEmpty { LocalContext.current.getAppName(app.packageName) })
 	}
 }
 
+@Suppress("unused")
 @Composable
-fun SearchItem(app: AppUpdate, onInstall: (Link) -> Unit = {}) = Column {
+fun SearchItem(app: AppUpdate, onInstall: (Link) -> Unit = {}) = GlassContainer {
 	SearchImage(app, onInstall)
-	Column(Modifier.padding(top = 4.dp)) {
+	Column(Modifier.padding(top = 6.dp)) {
 		ScrollableText { SmallText(app.packageName) }
 		MediumTitle(app.name)
 	}

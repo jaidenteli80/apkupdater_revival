@@ -109,8 +109,8 @@ dependencies {
     }
     implementation("com.github.rumboalla.KryptoPrefs:kryptoprefs:0.4.3")
     implementation("com.github.topjohnwu.libsu:core:6.0.0")
-    implementation("com.auroraoss:gplayapi:3.6.4")
     implementation("com.google.code.gson:gson:2.14.0")
+    implementation("com.stripe:stripe-android:23.22.0")
     implementation("com.squareup.okhttp3:logging-interceptor:5.5.0")
     implementation("com.squareup.retrofit2:converter-gson:3.0.0")
     implementation("com.squareup.retrofit2:retrofit:3.0.0")
