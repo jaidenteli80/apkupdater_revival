@@ -75,38 +75,30 @@ class UpdatesViewModel(
 		}
 
 		badger.changeUpdatesBadge("")
-		var emissionCount = 0
 		updatesRepository.updates()
 			.catch { e ->
 				loadingJob?.cancel()
 				state.value = UpdatesUiState.Error(e.message ?: stringer.get(R.string.update_fetch_failed))
 			}
 			.collectLatest { freshUpdates ->
-				emissionCount++
-				// Don't cancel immediately on first empty emission if we are simulating progress.
-				// But after the first emission, if it's empty, it's likely a real result from a source.
-				// Also, if progress is already high, we can finish.
-				val progress = (state.value as? UpdatesUiState.Loading)?.progress ?: 0f
-				if (freshUpdates.isNotEmpty() || !load || emissionCount > 1 || progress > 0.8f) {
-					loadingJob?.cancel()
-					val currentUpdates = state.value.updates()
-					val mergedUpdates = freshUpdates.map { fresh ->
-						val existing = currentUpdates.find { it.packageName == fresh.packageName }
-						if (existing != null) {
-							fresh.copy(
-								isInstalling = existing.isInstalling,
-								progress = existing.progress,
-								total = existing.total,
-								status = existing.status,
-								error = existing.error,
-							)
-						} else {
-							fresh
-						}
+				loadingJob?.cancel()
+				val currentUpdates = state.value.updates()
+				val mergedUpdates = freshUpdates.map { fresh ->
+					val existing = currentUpdates.find { it.packageName == fresh.packageName }
+					if (existing != null) {
+						fresh.copy(
+							isInstalling = existing.isInstalling,
+							progress = existing.progress,
+							total = existing.total,
+							status = existing.status,
+							error = existing.error,
+						)
+					} else {
+						fresh
 					}
-					mutex.withLock {
-						setSuccess(mergedUpdates)
-					}
+				}
+				mutex.withLock {
+					setSuccess(mergedUpdates)
 				}
 			}
             
