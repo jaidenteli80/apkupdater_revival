@@ -5,7 +5,6 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("kotlin-parcelize")
 }
@@ -18,7 +17,7 @@ kotlin {
 
 android {
     namespace = "com.apkupdater"
-    compileSdk = 36
+    compileSdk = 37
 
     val buildNumber = System.getenv("BUILD_NUMBER").orEmpty()
     defaultConfig {

@@ -83,7 +83,8 @@ class ApkPureRepository(
 
     private fun filterSignature(signatures: List<String>, signature: String) = when {
         signatures.isEmpty() -> true
-        signatures.contains(signature) -> true
+        signature.isEmpty() -> true
+        signatures.any { it.equals(signature, ignoreCase = true) } -> true
         else -> false
     }
 

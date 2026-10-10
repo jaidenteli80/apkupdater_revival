@@ -16,6 +16,7 @@ import com.apkupdater.data.ui.getVersion
 import com.apkupdater.data.ui.toApksData
 import com.apkupdater.prefs.Prefs
 import com.apkupdater.service.AptoideService
+import com.apkupdater.util.cleanVersion
 import com.apkupdater.util.isAndroidTv
 import com.apkupdater.util.randomUUID
 import io.github.g00fy2.versioncompare.Version
@@ -29,6 +30,7 @@ class AptoideRepository(
     private val prefs: Prefs,
 ) {
     companion object {
+        @Suppress("unused")
         val UserAgent = "aptoide-9.20.6.1;" + getTerminal() + ";0x0;id:" + randomUUID() + ";;"
         private fun getTerminal() = "${getModel()}(${getProduct()});v${getRelease()};${getArch()}"
         private fun getProduct() = Build.PRODUCT.replace(";", " ")
@@ -46,7 +48,13 @@ class AptoideRepository(
         val r = service
             .findUpdates(ListAppsUpdatesRequest(data, query, buildFilterList(), buildStoreList()))
             .list
-            .filter { Version(it.file.vername) > Version(apps.getVersion(it.packageName)) }
+            .filter {
+                try {
+                    Version(cleanVersion(it.file.vername)) > Version(cleanVersion(apps.getVersion(it.packageName))) || (it.file.vercode.toLongOrNull() ?: 0L) > (apps.getApp(it.packageName)?.versionCode ?: 0L)
+                } catch (_: Exception) {
+                    false
+                }
+            }
         emit(r.map { it.toAppUpdate(apps.getApp(it.packageName)) })
     }.catch {
         emit(emptyList())
