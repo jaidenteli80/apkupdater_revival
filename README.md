@@ -5,7 +5,7 @@ For help, contact me on Discord: **jtech2015_48981**.
 
 # APKUpdater
 
-[![Android Build]([https://github.com/jaidenteli80/apkupdater_revival/actions](https://github.com/jaidenteli80/apkupdater_revival/actions/workflows/build.yml))
+[![Android Build](https://github.com/jaidenteli80/apkupdater_revival/actions/workflows/build.yml/badge.svg)](https://github.com/jaidenteli80/apkupdater_revival/actions/workflows/build.yml)
 
 **APKUpdater** is an open-source tool that simplifies the process of **finding updates** for your installed apps. It provides functionality similar to an app store, but instead of depending on a single source, it aggregates results from **APKMirror**, **Aptoide**, **F-Droid**, **IzzyOnDroid**, **APKPure**, **GitLab**, **GitHub**, and **Google Play**.
 
