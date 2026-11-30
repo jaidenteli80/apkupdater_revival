@@ -236,7 +236,8 @@ class SessionInstaller(
                     throw IOException("APK package ${info.packageName} does not match $packageName")
                 }
 
-                val splitName = info.splitNames.firstOrNull()?.takeIf(String::isNotBlank)
+                @Suppress("UNNECESSARY_SAFE_CALL")
+                val splitName = info.splitNames?.firstOrNull()?.takeIf(String::isNotBlank)
                 if (splitName != null && !splitName.matches(Regex("[A-Za-z0-9_.-]+"))) {
                     throw IOException("Invalid APK split name")
                 }
