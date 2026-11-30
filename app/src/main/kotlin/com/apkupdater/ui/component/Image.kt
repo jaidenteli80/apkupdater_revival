@@ -40,21 +40,21 @@ private fun BaseLoadingImage(
 @Composable
 fun LoadingImage(
     uri: Uri,
-    modifier: Modifier = Modifier.height(120.dp).fillMaxSize(),
+    modifier: Modifier = Modifier,
     color: Color = Color.Transparent
 ) = BaseLoadingImage(
     ImageRequest.Builder(LocalContext.current).data(uri).build(),
-    modifier,
+    modifier.height(120.dp).fillMaxSize(),
     color
 )
 
 @Composable
 fun LoadingImageApp(
     packageName: String,
-    modifier: Modifier = Modifier.height(120.dp).fillMaxSize(),
+    modifier: Modifier = Modifier,
     color: Color = Color.Transparent
 ) = BaseLoadingImage(
     ImageRequest.Builder(LocalContext.current).data(LocalContext.current.getAppIcon(packageName)).build(),
-    modifier,
+    modifier.height(120.dp).fillMaxSize(),
     color
 )

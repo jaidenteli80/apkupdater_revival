@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- values-iw supplies the Hebrew locale under Java's canonical language code. -->
+    <issue id="LocaleFolder">
+        <ignore path="src/main/res/values-he" />
+    </issue>
+    <!-- Keep only these legacy icons exempt until their source artwork is reused or removed. -->
+    <issue id="UnusedResources">
+        <ignore path="src/main/res/drawable-nodpi/ic_apkmirror.png" />
+        <ignore path="src/main/res/drawable/ic_play.xml" />
+    </issue>
+</lint>

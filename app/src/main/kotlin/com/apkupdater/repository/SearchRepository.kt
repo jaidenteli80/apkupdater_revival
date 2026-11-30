@@ -3,9 +3,7 @@ package com.apkupdater.repository
 import android.util.Log
 import com.apkupdater.data.ui.AppUpdate
 import com.apkupdater.prefs.Prefs
-import com.apkupdater.util.cleanVersion
 import com.apkupdater.util.combine
-import io.github.g00fy2.versioncompare.Version
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
@@ -31,22 +29,36 @@ class SearchRepository(
         if (prefs.useGitLab.get()) sources.add(gitLabRepository.search(text))
 
         if (sources.isNotEmpty()) {
-            sources.combine { updates ->
-                val result = updates.asSequence()
-                    .filter { it.isSuccess }
-                    .mapNotNull { it.getOrNull() }
-                    .toList()
+            sources.combine { sourceResults ->
+                val results = sourceResults.mapNotNull { it.getOrNull() }
+                val failures = sourceResults.mapNotNull { it.exceptionOrNull() }
 
-                val flattened = result.flatten()
-                    .groupBy { it.packageName }
-                    .map { (_, updates) ->
-                        updates.maxWithOrNull(
-                            compareBy<AppUpdate> { it.versionCode }
-                                .thenBy { Version(cleanVersion(it.version)) }
-                        )!!
-                    }
-                    .sortedBy { it.name }
-                emit(Result.success(flattened))
+                if (results.isEmpty() && failures.isNotEmpty()) {
+                    val failure = failures.first()
+                    failures.drop(1).forEach(failure::addSuppressed)
+                    emit(Result.failure(failure))
+                } else {
+                    val flattened = results.asSequence()
+                        .flatten()
+                        .groupBy(AppUpdate::packageName)
+                        .values
+                        .asSequence()
+                        .map { updates ->
+                            updates.reduce { current, candidate ->
+                                if (
+                                    isNewerUpdate(
+                                        candidate.versionCode,
+                                        candidate.version,
+                                        current.versionCode,
+                                        current.version,
+                                    )
+                                ) candidate else current
+                            }
+                        }
+                        .sortedBy(AppUpdate::name)
+                        .toList()
+                    emit(Result.success(flattened))
+                }
             }.collect()
         } else {
             emit(Result.success(emptyList()))

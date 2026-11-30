@@ -11,7 +11,6 @@ import com.apkupdater.repository.AptoideRepository
 import com.apkupdater.repository.FdroidRepository
 import com.apkupdater.repository.GitHubRepository
 import com.apkupdater.repository.GitLabRepository
-import com.apkupdater.repository.SearchRepository
 import com.apkupdater.repository.UpdatesRepository
 import com.apkupdater.service.ApkPureService
 import com.apkupdater.service.AptoideService
@@ -53,7 +52,7 @@ val mainModule = module {
 	single {
 		Retrofit.Builder()
 			.client(get())
-			.baseUrl("https://api.github.com")
+			.baseUrl("https://api.github.com/")
 			.addConverterFactory(GsonConverterFactory.create(get()))
 			.build()
 			.create(GitHubService::class.java)
@@ -62,7 +61,7 @@ val mainModule = module {
 	single {
 		Retrofit.Builder()
 			.client(get())
-			.baseUrl("https://gitlab.com")
+			.baseUrl("https://gitlab.com/")
 			.addConverterFactory(GsonConverterFactory.create(get()))
 			.build()
 			.create(GitLabService::class.java)
@@ -71,7 +70,7 @@ val mainModule = module {
 	single {
 		Retrofit.Builder()
 			.client(get())
-			.baseUrl("https://d.apkpure.com")
+			.baseUrl("https://tapi.pureapk.com/")
 			.addConverterFactory(GsonConverterFactory.create(get()))
 			.build()
 			.create(ApkPureService::class.java)
@@ -80,7 +79,7 @@ val mainModule = module {
 	single {
 		Retrofit.Builder()
 			.client(get())
-			.baseUrl("https://aptoide.com")
+			.baseUrl("https://ws75.aptoide.com/api/7/")
 			.addConverterFactory(GsonConverterFactory.create(get()))
 			.build()
 			.create(AptoideService::class.java)
@@ -89,7 +88,7 @@ val mainModule = module {
 	single {
 		Retrofit.Builder()
 			.client(get())
-			.baseUrl("https://fdroid.org")
+			.baseUrl("https://f-droid.org/")
 			.addConverterFactory(GsonConverterFactory.create(get()))
 			.build()
 			.create(FdroidService::class.java)
@@ -111,7 +110,11 @@ val mainModule = module {
 
 	single {
 		val client: OkHttpClient = get()
-		val apkPureClient = OkHttpClient.Builder().followRedirects(true).addUserAgentInterceptor("APKPure/3.19.39 (Aegon)").build()
+		val apkPureClient = OkHttpClient.Builder()
+			.connectTimeout(30, TimeUnit.SECONDS)
+			.readTimeout(60, TimeUnit.SECONDS)
+			.addUserAgentInterceptor("APKPure/3.19.39 (Aegon)")
+			.build()
 		Downloader(client, apkPureClient)
 	}
 
@@ -119,9 +122,9 @@ val mainModule = module {
 
 	single { GitHubRepository(get(), get()) }
 
-	single { GitLabRepository(get()) }
+	single { GitLabRepository(get(), get()) }
 
-	single { ApkPureRepository(get(), get(), get()) }
+	single { ApkPureRepository(get(), get()) }
 
 	single { AptoideRepository(androidContext(), get(), get()) }
 
@@ -130,8 +133,6 @@ val mainModule = module {
 	single(named("izzy")) { FdroidRepository(get(), "https://apt.izzysoft.de/fdroid/repo/", IzzySource, get()) }
 
 	single { UpdatesRepository(get(), get(), get(named("main")), get(named("izzy")), get(), get(), get(), get()) }
-
-	single { SearchRepository(get(named("main")), get(named("izzy")), get(), get(), get(), get(), get()) }
 
 	single { KryptoBuilder.nocrypt(get(), androidContext().getString(R.string.app_name)) }
 
@@ -161,5 +162,5 @@ val mainModule = module {
 
 	viewModel { SettingsViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
 
-	single { UpdatesViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+	single { UpdatesViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
 }

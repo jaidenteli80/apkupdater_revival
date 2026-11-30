@@ -33,6 +33,7 @@ class InstallLog {
     
     fun emitProgress(newProgress: AppInstallProgress) = progress.tryEmit(newProgress)
 
+    @Synchronized
     fun log(event: String) {
         val currentLogs = _logs.value.toMutableList()
         currentLogs.add(event)
@@ -40,6 +41,10 @@ class InstallLog {
             currentLogs.removeAt(0)
         }
         _logs.value = currentLogs
+    }
+
+    fun logError(context: String, error: Throwable) {
+        log("$context\n${error.stackTraceToString()}")
     }
 
 }

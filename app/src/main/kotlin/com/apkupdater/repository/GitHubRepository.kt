@@ -18,12 +18,10 @@ import com.apkupdater.service.GitHubService
 import com.apkupdater.util.cleanVersion
 import com.apkupdater.util.combine
 import com.apkupdater.util.filterVersionTag
-import io.github.g00fy2.versioncompare.Version
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
-import java.util.Scanner
 
 
 class GitHubRepository(
@@ -34,10 +32,10 @@ class GitHubRepository(
     fun updates(apps: List<AppInstalled>) = flow {
         val checks = mutableListOf(selfCheck())
 
-        GitHubApps.forEachIndexed { i, app ->
+        GitHubApps.forEachIndexed { i, (packageName, user, repo, extra) ->
             if (i != 0) {
-                apps.find { it.packageName == app.packageName }?.let {
-                    checks.add(checkApp(apps, app.user, app.repo, app.packageName, it.version, app.extra))
+                apps.getApp(packageName)?.version?.let { installedVersion ->
+                    checks.add(checkApp(apps, user, repo, packageName, installedVersion, extra))
                 }
             }
         }
@@ -50,14 +48,16 @@ class GitHubRepository(
         Log.e("GitHubRepository", "Error fetching releases.", it)
     }
 
+    fun selfUpdates(): Flow<List<AppUpdate>> = selfCheck()
+
     fun search(text: String) = flow {
         val checks = mutableListOf<Flow<List<AppUpdate>>>()
 
-        GitHubApps.forEach { app ->
-            if (app.repo.contains(other = text, ignoreCase = true) 
-                || app.user.contains(other = text, ignoreCase = true) 
-                || app.packageName.contains(other = text, ignoreCase = true)) {
-                checks.add(checkApp(null, app.user, app.repo, app.packageName, "?", null))
+        GitHubApps.forEach { (packageName, user, repo, _) ->
+            val matchesQuery = sequenceOf(repo, user, packageName)
+                .any { it.contains(other = text, ignoreCase = true) }
+            if (matchesQuery) {
+                checks.add(checkApp(null, user, repo, packageName, "?", null))
             }
         }
 
@@ -75,40 +75,49 @@ class GitHubRepository(
     }
 
     private fun selfCheck() = flow {
-        val releases = service.getReleases("jaidenteli80", "apkupdater_revival").filter { filterPreRelease(it) }
-        if (releases.isNotEmpty()) {
-            val latestRelease = releases[0]
-            val versions = getVersions(latestRelease.name.ifEmpty { latestRelease.tag_name })
-            val apkAsset = findApkAssetArch(latestRelease.assets, null)
-            val cleanTagName = cleanVersion(latestRelease.tag_name)
-
-            val isNewer = try {
-                Version(cleanTagName) > Version(BuildConfig.VERSION_NAME) || (versions.second > BuildConfig.VERSION_CODE.toLong())
-            } catch (_: Exception) {
-                false
-            }
-
-            if (isNewer && apkAsset.browser_download_url.isNotEmpty()) {
-                emit(
-                    listOf(
-                        AppUpdate(
-                            name = "APKUpdater Revival",
-                            packageName = BuildConfig.APPLICATION_ID,
-                            version = cleanTagName,
-                            oldVersion = BuildConfig.VERSION_NAME,
-                            versionCode = if (versions.second > 0) versions.second else 200L,
-                            oldVersionCode = BuildConfig.VERSION_CODE.toLong(),
-                            source = GitHubSource,
-                            link = Link.Url(apkAsset.browser_download_url, apkAsset.size),
-                            whatsNew = latestRelease.body,
-                        )
+        val selfUpdate = service.getReleases("jaidenteli80", "apkupdater_revival")
+            .asSequence()
+            .filterNot { it.draft }
+            .filter(::filterPreRelease)
+            .mapNotNull { release ->
+                val version = parseGitHubReleaseVersion(release) ?: return@mapNotNull null
+                val apkAsset = findApkAssetArch(release.assets.orEmpty(), null)
+                val downloadUrl = apkAsset.browser_download_url.orEmpty()
+                if (
+                    downloadUrl.isBlank() ||
+                    !isNewerUpdate(
+                        version.versionCode,
+                        version.versionName,
+                        BuildConfig.VERSION_CODE.toLong(),
+                        BuildConfig.VERSION_NAME,
                     )
-                )
-            } else {
-                emit(listOf())
+                ) {
+                    null
+                } else {
+                    Triple(release, version, apkAsset)
+                }
             }
+            .firstOrNull()
+
+        if (selfUpdate == null) {
+            emit(emptyList())
         } else {
-            emit(listOf())
+            val (release, version, apkAsset) = selfUpdate
+            emit(
+                listOf(
+                    AppUpdate(
+                        name = "APKUpdater Revival",
+                        packageName = BuildConfig.APPLICATION_ID,
+                        version = version.versionName,
+                        oldVersion = BuildConfig.VERSION_NAME,
+                        versionCode = version.versionCode,
+                        oldVersionCode = BuildConfig.VERSION_CODE.toLong(),
+                        source = GitHubSource,
+                        link = Link.Url(apkAsset.browser_download_url.orEmpty(), apkAsset.size),
+                        whatsNew = release.body.orEmpty(),
+                    ),
+                )
+            )
         }
     }.catch {
         emit(emptyList())
@@ -121,121 +130,118 @@ class GitHubRepository(
         repo: String,
         packageName: String,
         currentVersion: String,
-        extra: Regex?
+        extra: Regex?,
     ) = flow {
-        val r = service.getReleases(user, repo)
-        val releases = if (packageName == "com.apkupdater.ci") {
-            r.filter { it.name.contains("CI-Release-3.x")}
-        } else {
-            r.asSequence()
-                .filter { filterPreRelease(it) }
-                .filter { findApkAsset(it.assets).isNotEmpty() }
-                .toList()
-        }
+        val releases = service.getReleases(user, repo)
+            .asSequence()
+            .filterNot { it.draft }
+            .filter(::filterPreRelease)
+            .filter { release ->
+                when (packageName) {
+                    "com.apkupdater.ci" -> release.name.orEmpty().contains("CI-Release-3.x")
+                    else -> true
+                }
+            }
+            .filter {
+                findApkAssetArch(it.assets.orEmpty(), extra).browser_download_url.orEmpty().isNotBlank()
+            }
+            .toList()
 
-        if (releases.isNotEmpty() && (Version(filterVersionTag(releases[0].tag_name)) > Version(currentVersion))) {
+        val release = releases.firstOrNull()
+        val shouldEmitRelease = when {
+            release == null -> false
+            currentVersion == "?" -> true
+            else -> isNewerUpdate(
+                0L,
+                filterVersionTag(release.tag_name),
+                0L,
+                currentVersion,
+            )
+        }
+        if (!shouldEmitRelease) {
+            emit(emptyList())
+        } else {
+            val selectedRelease = checkNotNull(release)
             val app = apps?.getApp(packageName)
+            val apkAsset = findApkAssetArch(selectedRelease.assets.orEmpty(), extra)
             emit(
                 listOf(
                     AppUpdate(
                         name = repo,
                         packageName = packageName,
-                        version = cleanVersion(releases[0].tag_name),
+                        version = cleanVersion(selectedRelease.tag_name),
                         oldVersion = app?.version ?: "?",
                         versionCode = 0L,
                         oldVersionCode = app?.versionCode ?: 0L,
                         source = GitHubSource,
-                        link = findApkAssetArch(releases[0].assets, extra).let { Link.Url(it.browser_download_url, it.size) },
-                        whatsNew = releases[0].body,
-                        iconUri = if (apps == null) releases[0].author.avatar_url.toUri() else Uri.EMPTY
-                    )
-                )
+                        link = Link.Url(apkAsset.browser_download_url.orEmpty(), apkAsset.size),
+                        whatsNew = selectedRelease.body.orEmpty(),
+                        iconUri = if (apps == null) {
+                            selectedRelease.author?.avatar_url.orEmpty().toUri()
+                        } else {
+                            Uri.EMPTY
+                        },
+                    ),
+                ),
             )
-        } else {
-            emit(emptyList())
         }
     }.catch {
         emit(emptyList())
         Log.e("GitHubRepository", "Error fetching releases for $packageName.", it)
     }
 
-    private fun getVersions(name: String) = runCatching {
-        val scanner = Scanner(name)
-        val version = scanner.next()
-        val versionCode = scanner.next().trim('(', ')').toLong()
-        Pair(version, versionCode)
-    }.getOrDefault(Pair(name, 0L))
+    private fun filterPreRelease(release: GitHubRelease): Boolean =
+        !isIgnoredRelease(
+            version = "${release.name.orEmpty()} ${release.tag_name}",
+            ignorePreRelease = prefs.ignorePreRelease.get(),
+            ignoreAlpha = prefs.ignoreAlpha.get(),
+            ignoreBeta = prefs.ignoreBeta.get(),
+            isPreRelease = release.prerelease,
+        )
 
-    private fun filterPreRelease(release: GitHubRelease): Boolean {
-        val name = (release.name + " " + release.tag_name).lowercase()
-        return when {
-            prefs.ignorePreRelease.get() && (release.prerelease || name.contains("alpha") || name.contains("beta") || name.contains("rc") || name.contains("dev") || name.contains("preview")) -> false
-            prefs.ignoreAlpha.get() && name.contains("alpha") -> false
-            prefs.ignoreBeta.get() && name.contains("beta") -> false
-            else -> true
-        }
+    private fun isApkAsset(asset: GitHubReleaseAsset): Boolean = when {
+        asset.name?.endsWith(".apk", ignoreCase = true) == true -> true
+        asset.browser_download_url.orEmpty().toUri().lastPathSegment?.endsWith(".apk", ignoreCase = true) == true -> true
+        else -> false
     }
 
-    private fun findApkAsset(assets: List<GitHubReleaseAsset>) = assets
-        .filter { it.browser_download_url.endsWith(suffix = ".apk", ignoreCase = true) }
-        .maxByOrNull { it.size }
-        ?.browser_download_url
-        .orEmpty()
+    private fun assetName(asset: GitHubReleaseAsset): String =
+        asset.name.orEmpty().ifBlank { asset.browser_download_url.orEmpty().toUri().lastPathSegment.orEmpty() }
 
     private fun findApkAssetArch(
         assets: List<GitHubReleaseAsset>,
-        extra: Regex?
+        extra: Regex?,
     ): GitHubReleaseAsset {
         val apks = assets.asSequence()
-            .filter { it.browser_download_url.endsWith(suffix = ".apk", ignoreCase = true) }
+            .filter(::isApkAsset)
             .filter { filterExtra(it, extra) }
             .toList()
 
-        when {
-            apks.isEmpty() -> return GitHubReleaseAsset(0L, "")
-            apks.size == 1 -> return apks.first()
-            else -> {
-                // Try to match exact arch
-                Build.SUPPORTED_ABIS.forEach { arch ->
-                    apks.forEach { apk ->
-                        if (apk.browser_download_url.contains(arch, true)) {
-                            return apk
-                        }
-                    }
-                }
-                // Try to match arm64
-                if (Build.SUPPORTED_ABIS.contains("arm64-v8a")) {
-                    apks.forEach { apk ->
-                        if (apk.browser_download_url.contains("arm64", true)) {
-                            return apk
-                        }
-                    }
-                }
-                // Try to match x64
-                if (Build.SUPPORTED_ABIS.contains("x86_64")) {
-                    apks.forEach { apk ->
-                        if (apk.browser_download_url.contains("x64", true)) {
-                            return apk
-                        }
-                    }
-                }
-                // Try to match arm
-                if (Build.SUPPORTED_ABIS.contains("armeabi-v7a")) {
-                    apks.forEach { apk ->
-                        if (apk.browser_download_url.contains("arm", true)) {
-                            return apk
-                        }
-                    }
-                }
-                // If no match, return biggest apk in the hope it's universal
-                return apks.maxByOrNull { it.size } ?: GitHubReleaseAsset(0L, "")
-            }
+        if (apks.isEmpty()) return GitHubReleaseAsset(0L, "")
+        if (apks.size == 1) return apks.first()
+
+        Build.SUPPORTED_ABIS.forEach { abi ->
+            apks.firstOrNull { assetName(it).contains(abi, ignoreCase = true) }?.let { return it }
         }
+
+        apks.firstOrNull {
+            val name = assetName(it)
+            name.contains("universal", ignoreCase = true) ||
+                name.contains("noarch", ignoreCase = true)
+        }?.let { return it }
+
+        val knownAbis = listOf("arm64-v8a", "armeabi-v7a", "armeabi", "x86_64", "x86")
+        val hasArchitectureVariants = apks.any { asset ->
+            knownAbis.any { abi -> assetName(asset).contains(abi, ignoreCase = true) }
+        }
+        if (hasArchitectureVariants) return GitHubReleaseAsset(0L, "")
+
+        return apks.maxByOrNull { it.size } ?: GitHubReleaseAsset(0L, "")
     }
 
     private fun filterExtra(asset: GitHubReleaseAsset, extra: Regex?) = when(extra) {
         null -> true
-        else -> asset.browser_download_url.matches(extra)
+        else -> asset.browser_download_url.orEmpty().matches(extra)
     }
 
 }

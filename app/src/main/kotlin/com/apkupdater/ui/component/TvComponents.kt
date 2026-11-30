@@ -7,18 +7,19 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Card
 import androidx.compose.material3.ElevatedButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.text.HtmlCompat
@@ -42,11 +43,11 @@ fun TvCommonItem(
     single: Boolean = false,
 ) = Row {
     if (uri == null) {
-        LoadingImageApp(packageName, Modifier.height(100.dp).align(Alignment.CenterVertically).padding(top = 8.dp))
+        LoadingImageApp(packageName, Modifier.size(100.dp).align(Alignment.CenterVertically).padding(top = 8.dp))
     } else {
-        LoadingImage(uri, Modifier.height(100.dp).align(Alignment.CenterVertically).padding(top = 8.dp))
+        LoadingImage(uri, Modifier.size(100.dp).align(Alignment.CenterVertically).padding(top = 8.dp))
     }
-    Column(Modifier.align(Alignment.CenterVertically).padding(start = 8.dp, end = 8.dp, top = 8.dp)) {
+    Column(Modifier.weight(1f).align(Alignment.CenterVertically).padding(start = 8.dp, end = 8.dp, top = 8.dp)) {
         LargeTitle(name.ifEmpty { LocalContext.current.getAppName(packageName) }.ifEmpty { packageName })
         MediumText(packageName)
         if ((oldVersion != null) && !single) {
@@ -79,7 +80,13 @@ fun TvInstallButton(
             Text("${p.to2f()}%")
         }
     } else {
-        Text(stringResource(R.string.install_cd))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(painterResource(R.drawable.ic_download), contentDescription = null, modifier = Modifier.size(18.dp))
+            Text(stringResource(R.string.install_cd))
+        }
     }
 }
 
@@ -93,12 +100,18 @@ fun BoxScope.TvSourceIcon(app: AppUpdate) = SourceIcon(
 )
 
 @Composable
-fun TvInstalledItem(app: AppInstalled, onIgnore: (String) -> Unit = {}) = Card(
+fun TvInstalledItem(
+    app: AppInstalled,
+    onIgnore: (String) -> Unit = {},
+) = Card(
     modifier = Modifier.alpha(if (app.ignored) 0.5f else 1f)
 ) {
     Column {
         TvCommonItem(app.packageName, app.name, app.version, null, app.versionCode, null)
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.End
+        ) {
             ElevatedButton(
                 modifier = Modifier.padding(vertical = 8.dp),
                 onClick = { onIgnore(app.packageName) }

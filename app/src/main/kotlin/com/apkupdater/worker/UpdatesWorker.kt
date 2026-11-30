@@ -1,6 +1,7 @@
 package com.apkupdater.worker
 
 import android.content.Context
+import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -10,7 +11,8 @@ import com.apkupdater.prefs.Prefs
 import com.apkupdater.repository.UpdatesRepository
 import com.apkupdater.util.UpdatesNotification
 import com.apkupdater.util.millisUntilHour
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.lastOrNull
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.util.concurrent.TimeUnit
@@ -52,13 +54,14 @@ class UpdatesWorker(
 
     override suspend fun doWork(): Result {
         try {
-            // Use first() to avoid hanging in collect on an infinite flow
-            val updates = updatesRepository.updates().first { it.isNotEmpty() }
+            val updates = updatesRepository.updates().lastOrNull().orEmpty()
             if (updates.isNotEmpty()) {
                 notification.showUpdateNotification(updates.size)
             }
-        } catch (_: Exception) {
-            // Handle cases where updates might be empty or flow fails
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e(TAG, "Update check failed", error)
             return Result.retry()
         }
         return Result.success()

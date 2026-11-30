@@ -3,7 +3,9 @@ package com.apkupdater.ui.screen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -28,21 +30,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Alignment.Companion.CenterHorizontally
 import androidx.compose.ui.Alignment.Companion.CenterVertically
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.res.painterResource
@@ -62,11 +59,9 @@ import com.apkupdater.ui.component.LoadingImageApp
 import com.apkupdater.ui.component.MediumText
 import com.apkupdater.ui.component.MediumTitle
 import com.apkupdater.ui.component.SegmentedButtonSetting
-import com.apkupdater.ui.component.SliderSetting
 import com.apkupdater.ui.component.SourceIcon
 import com.apkupdater.ui.component.SwitchSetting
 import com.apkupdater.ui.theme.statusBarColor
-import com.apkupdater.util.isAndroidTv
 import com.apkupdater.viewmodel.ActionState
 import com.apkupdater.viewmodel.SettingsViewModel
 import org.koin.compose.viewmodel.koinViewModel
@@ -89,7 +84,7 @@ fun SettingsScreen(viewModel: SettingsViewModel = koinViewModel()) = Column {
 		}
 		SettingsUiState.About -> {
 			AboutTopBar(viewModel)
-			About()
+			About(viewModel)
 		}
 	}
 }
@@ -100,7 +95,7 @@ fun ActionDialog(state: ActionState, onDismiss: () -> Unit) = Dialog(
     properties = DialogProperties(
         dismissOnBackPress = state !is ActionState.Loading,
         dismissOnClickOutside = state !is ActionState.Loading,
-    )
+    ),
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),
@@ -138,25 +133,85 @@ fun ActionDialog(state: ActionState, onDismiss: () -> Unit) = Dialog(
 }
 
 @Composable
-fun About() = LazyColumn(
-	Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
+fun About(viewModel: SettingsViewModel) = LazyColumn(
+	modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+	contentPadding = PaddingValues(vertical = 16.dp),
+	verticalArrangement = Arrangement.spacedBy(12.dp)
+) {
 	item {
-		Column(Modifier.padding(vertical = 16.dp)) {
-			LoadingImageApp(BuildConfig.APPLICATION_ID)
-			LargeTitle(stringResource(R.string.app_name), Modifier.align(CenterHorizontally))
-			MediumText("2.0.0-Revived", Modifier.align(CenterHorizontally), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+		Surface(
+			modifier = Modifier.fillMaxWidth(),
+			shape = RoundedCornerShape(28.dp),
+			color = MaterialTheme.colorScheme.primaryContainer
+		) {
+			Column(
+				modifier = Modifier.fillMaxWidth().padding(24.dp),
+				horizontalAlignment = CenterHorizontally
+			) {
+				LoadingImageApp(BuildConfig.APPLICATION_ID, Modifier.size(88.dp))
+				Spacer(Modifier.height(8.dp))
+				Text(
+					text = stringResource(R.string.app_name),
+					style = MaterialTheme.typography.headlineSmall,
+					fontWeight = FontWeight.SemiBold,
+					color = MaterialTheme.colorScheme.onPrimaryContainer
+				)
+				Spacer(Modifier.height(4.dp))
+				Text(
+					text = stringResource(R.string.about_version_code, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+					style = MaterialTheme.typography.labelLarge,
+					color = MaterialTheme.colorScheme.primary
+				)
+				Spacer(Modifier.height(8.dp))
+				Text(
+					text = stringResource(R.string.about_tagline),
+					style = MaterialTheme.typography.bodyMedium,
+					color = MaterialTheme.colorScheme.onPrimaryContainer
+				)
+			}
 		}
 	}
 	item {
-		AboutItem(
-			"GitHub - APKUpdater Revival",
-			"Source code, releases, and bug reports for APKUpdater Revival.",
-			"https://github.com/jaidenteli80/apkupdater_revival",
-			{ SourceIcon(GitHubSource, Modifier.size(64.dp).align(CenterVertically)) }
+		Text(
+			text = stringResource(R.string.about_project_section),
+			style = MaterialTheme.typography.titleMedium,
+			modifier = Modifier.padding(start = 4.dp, top = 4.dp)
 		)
 	}
+	item {
+		AboutItem(
+			stringResource(R.string.about_source_title),
+			stringResource(R.string.about_source_body),
+			"https://github.com/jaidenteli80/apkupdater_revival/releases",
+			{ SourceIcon(GitHubSource, Modifier.size(44.dp).align(CenterVertically)) }
+		)
+	}
+	item {
+		AboutItem(
+			stringResource(R.string.about_report_title),
+			stringResource(R.string.about_report_body),
+			"https://github.com/jaidenteli80/apkupdater_revival/issues/new",
+			{ SourceIcon(GitHubSource, Modifier.size(44.dp).align(CenterVertically)) }
+		)
+	}
+	item {
+		OutlinedCard(Modifier.fillMaxWidth()) {
+			Column(Modifier.fillMaxWidth().padding(16.dp)) {
+				MediumTitle(stringResource(R.string.about_diagnostics_title))
+				MediumText(stringResource(R.string.about_diagnostics_body), maxLines = 3)
+				Spacer(Modifier.height(12.dp))
+				Button(
+					onClick = { viewModel.copyAppLogs() },
+					modifier = Modifier.fillMaxWidth()
+				) {
+					Icon(painterResource(R.drawable.ic_copy), contentDescription = null, modifier = Modifier.size(18.dp))
+					Spacer(Modifier.width(8.dp))
+					Text(stringResource(R.string.about_diagnostics_title))
+				}
+			}
+		}
+	}
 }
-
 
 @Composable
 fun AboutItem(
@@ -166,8 +221,12 @@ fun AboutItem(
 	icon: @Composable RowScope.() -> Unit,
 	handler: UriHandler = LocalUriHandler.current
 ) = OutlinedCard(
-	Modifier.fillMaxWidth().padding(bottom = 8.dp).clickable { handler.openUri(link) }) {
-	Row(Modifier.padding(8.dp)) {
+	Modifier.fillMaxWidth().clickable { handler.openUri(link) }
+) {
+	Row(
+		modifier = Modifier.fillMaxWidth().padding(16.dp),
+		verticalAlignment = CenterVertically
+	) {
 		icon()
 		Column(Modifier.padding(start = 16.dp)) {
 			MediumTitle(title)
@@ -180,34 +239,7 @@ fun AboutItem(
 fun Settings(viewModel: SettingsViewModel) = LazyColumn {
 	item {
 		LargeTitle(stringResource(R.string.settings_ui), Modifier.padding(start = 16.dp, top = 16.dp))
-		val tvUi = remember { mutableStateOf(viewModel.getAndroidTvUi()) }
-		SwitchSetting(
-			checked = viewModel.getAndroidTvUi(),
-			onCheckedChange = {
-				viewModel.setAndroidTvUi(it)
-				tvUi.value = it
-		   	},
-			text = stringResource(R.string.settings_android_tv_ui),
-			icon = R.drawable.ic_androidtv
-		)
-		if (!tvUi.value) {
-			SliderSetting(
-				{ viewModel.getPortraitColumns().toFloat() },
-				{ viewModel.setPortraitColumns(it.toInt()) },
-				stringResource(R.string.settings_portrait_columns),
-				1f..4f,
-				2,
-				R.drawable.ic_portrait
-			)
-			SliderSetting(
-				{ viewModel.getLandscapeColumns().toFloat() },
-				{ viewModel.setLandscapeColumns(it.toInt()) },
-				stringResource(R.string.settings_landscape_columns),
-				1f..8f,
-				6,
-				R.drawable.ic_landscape
-			)
-		}
+
 		SwitchSetting(
 			checked = viewModel.getPlayTextAnimations(),
 			onCheckedChange = { viewModel.setPlayTextAnimations(it) },
@@ -273,7 +305,8 @@ fun Settings(viewModel: SettingsViewModel) = LazyColumn {
 			checked = viewModel.rootStatus.collectAsStateWithLifecycle().value,
 			onCheckedChange = { viewModel.setRootInstall(it) },
 			text = stringResource(R.string.root_install),
-			icon = R.drawable.ic_root
+			icon = R.drawable.ic_root,
+			optimistic = false
 		)
 		SwitchSetting(
 			checked = viewModel.getIgnoreAlpha(),
@@ -310,24 +343,20 @@ fun Settings(viewModel: SettingsViewModel) = LazyColumn {
 			text = "Check for Updates in Background",
 			icon = R.drawable.ic_alarm
 		)
-		if (LocalContext.current.isAndroidTv()) {
-			DropDownSetting(
-				text = "Preferred Check Hour",
-				options = (0..23).map { "$it:00" },
-				getValue = { viewModel.getAlarmHour() },
-				setValue = { viewModel.setAlarmHour(it) },
-				icon = R.drawable.ic_hour
-			)
-		} else {
-			SliderSetting(
-				getValue = { viewModel.getAlarmHour().toFloat() },
-				setValue = { viewModel.setAlarmHour(it.toInt()) },
-				text = "Preferred Check Hour",
-				valueRange = 0f..23f,
-				steps = 23,
-				R.drawable.ic_hour
-			)
-		}
+		DropDownSetting(
+			text = "Preferred Check Hour",
+			options = (0..23).map { hour ->
+				val displayHour = when (hour % 12) {
+					0 -> 12
+					else -> hour % 12
+				}
+				"$displayHour ${if (hour < 12) "AM" else "PM"}"
+			},
+			getValue = { viewModel.getAlarmHour() },
+			setValue = { viewModel.setAlarmHour(it) },
+			icon = R.drawable.ic_hour,
+			width = 120
+		)
 		SegmentedButtonSetting(
 			"Check Frequency",
 			listOf(
@@ -375,7 +404,6 @@ fun SettingsTopBar(viewModel: SettingsViewModel) = TopAppBar(
 	}
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutTopBar(viewModel: SettingsViewModel) = TopAppBar(
 	title = { Text(stringResource(R.string.about)) },

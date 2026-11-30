@@ -17,7 +17,7 @@ class InstallReceiver : BroadcastReceiver() {
         if (intent == null) return
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -1)
         val installLog = KoinJavaComponent.get<InstallLog>(InstallLog::class.java)
-        val id = installLog.currentInstallId
+        val id = intent.getIntExtra(SessionInstaller.EXTRA_INSTALL_ID, installLog.currentInstallId)
 
         Log.d("InstallReceiver", "onReceive status=$status, id=$id")
 

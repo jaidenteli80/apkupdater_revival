@@ -13,7 +13,10 @@ class Downloader(
 
     fun downloadResponse(url: String, headers: Map<String, String> = emptyMap()): Response? = runCatching {
         val c = when {
-            url.contains("apkpure") -> apkPureClient
+            url.contains("apkpure", ignoreCase = true) ||
+                url.contains("pureapk", ignoreCase = true) ||
+                url.contains("cdnpure", ignoreCase = true) ||
+                url.contains("winudf", ignoreCase = true) -> apkPureClient
             else -> client
         }
         val request = downloadRequest(url, headers)

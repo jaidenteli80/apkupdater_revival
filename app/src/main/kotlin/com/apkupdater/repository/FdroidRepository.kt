@@ -9,7 +9,6 @@ import com.apkupdater.data.fdroid.toAppUpdate
 import com.apkupdater.data.ui.AppInstalled
 import com.apkupdater.data.ui.Source
 import com.apkupdater.data.ui.getApp
-import com.apkupdater.data.ui.getVersionCode
 import com.apkupdater.prefs.Prefs
 import com.apkupdater.service.FdroidService
 import com.google.gson.Gson
@@ -23,21 +22,33 @@ class FdroidRepository(
     private val service: FdroidService,
     private val url: String,
     private val source: Source,
-    private val prefs: Prefs
+    private val prefs: Prefs,
 ) {
     private val arch = Build.SUPPORTED_ABIS.toSet()
     private val api = Build.VERSION.SDK_INT
 
     fun updates(apps: List<AppInstalled>) = flow {
         val response = service.getJar("${url}index-v1.jar")
-        val data = jarToJson(response.byteStream())
-        val appNames = apps.map { it.packageName }
-        val updates = data.apps
+        val (packages, fdroidApps) = jarToJson(response.byteStream())
+        val installedApps = apps.associateBy { it.packageName }
+        val updates = fdroidApps
             .asSequence()
-            .filter { appNames.contains(it.packageName) }
-            .filter { filterSignature(apps.getApp(it.packageName)!!, it) }
-            .map { FdroidUpdate(data.packages[it.packageName]!![0], it) }
-            .filter { it.apk.versionCode > apps.getVersionCode(it.app.packageName) }
+            .mapNotNull { app ->
+                val installed = installedApps[app.packageName] ?: return@mapNotNull null
+                if (!filterSignature(installed, app)) return@mapNotNull null
+
+                val apk = selectLatestCompatiblePackage(
+                    packages = packages[app.packageName].orEmpty(),
+                    sdk = api,
+                    supportedAbis = arch,
+                    installedVersionCode = installed.versionCode,
+                    ignoreAlpha = prefs.ignoreAlpha.get(),
+                    ignoreBeta = prefs.ignoreBeta.get(),
+                    ignorePreRelease = prefs.ignorePreRelease.get(),
+                ) ?: return@mapNotNull null
+
+                FdroidUpdate(apk, app)
+            }
             .parseUpdates(apps)
         emit(updates)
     }.catch {
@@ -47,11 +58,26 @@ class FdroidRepository(
 
     fun search(text: String) = flow {
         val response = service.getJar("${url}index-v1.jar")
-        val data = jarToJson(response.byteStream())
-        val updates = data.apps
+        val (packages, fdroidApps) = jarToJson(response.byteStream())
+        val updates = fdroidApps
             .asSequence()
-            .map { FdroidUpdate(data.packages[it.packageName]!![0], it) }
-            .filter { it.app.name.contains(text, true) || it.app.packageName.contains(text, true) || it.apk.apkName.contains(text, true) }
+            .filter {
+                it.name.contains(text, ignoreCase = true) ||
+                    it.packageName.contains(text, ignoreCase = true) ||
+                    packages[it.packageName].orEmpty().any { pkg -> pkg.apkName.contains(text, ignoreCase = true) }
+            }
+            .mapNotNull { app ->
+                val apk = selectLatestCompatiblePackage(
+                    packages = packages[app.packageName].orEmpty(),
+                    sdk = api,
+                    supportedAbis = arch,
+                    installedVersionCode = null,
+                    ignoreAlpha = prefs.ignoreAlpha.get(),
+                    ignoreBeta = prefs.ignoreBeta.get(),
+                    ignorePreRelease = prefs.ignorePreRelease.get(),
+                ) ?: return@mapNotNull null
+                FdroidUpdate(apk, app)
+            }
             .parseUpdates(null)
         emit(Result.success(updates))
     }.catch {
@@ -69,6 +95,7 @@ class FdroidRepository(
 
     private fun filterSignature(installed: AppInstalled, update: FdroidApp) = when {
         update.allowedAPKSigningKeys.isEmpty() -> true
+        installed.signatureSha256.isEmpty() -> true
         update.allowedAPKSigningKeys.contains(installed.signatureSha256) -> true
         else -> false
     }
@@ -90,15 +117,38 @@ class FdroidRepository(
     }
 
     private fun jarToJson(stream: InputStream): FdroidData {
-        val jar = JarInputStream(stream)
-        var entry = jar.nextJarEntry
-        while (entry != null) {
-            if (entry.name == "index-v1.json") {
-                return Gson().fromJson(jar.reader(), FdroidData::class.java)
+        JarInputStream(stream).use { jar ->
+            var entry = jar.nextJarEntry
+            while (entry != null) {
+                if (entry.name == "index-v1.json") {
+                    return Gson().fromJson(jar.reader(), FdroidData::class.java)
+                }
+                entry = jar.nextJarEntry
             }
-            entry = jar.nextJarEntry
         }
         return FdroidData()
     }
 
 }
+
+internal fun selectLatestCompatiblePackage(
+    packages: List<com.apkupdater.data.fdroid.FdroidPackage>,
+    sdk: Int,
+    supportedAbis: Set<String>,
+    installedVersionCode: Long?,
+    ignoreAlpha: Boolean,
+    ignoreBeta: Boolean,
+    ignorePreRelease: Boolean = false,
+) = packages.asSequence()
+    .filter { it.minSdkVersion <= sdk }
+    .filter { it.nativecode.isEmpty() || it.nativecode.any(supportedAbis::contains) }
+    .filter { installedVersionCode == null || (it.versionCode > installedVersionCode) }
+    .filterNot {
+        isIgnoredRelease(
+            version = it.versionName,
+            ignorePreRelease = ignorePreRelease,
+            ignoreAlpha = ignoreAlpha,
+            ignoreBeta = ignoreBeta,
+        )
+    }
+    .maxByOrNull { it.versionCode }

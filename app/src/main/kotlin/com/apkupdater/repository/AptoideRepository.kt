@@ -12,7 +12,6 @@ import com.apkupdater.data.aptoide.ListSearchAppsRequest
 import com.apkupdater.data.aptoide.toAppUpdate
 import com.apkupdater.data.ui.AppInstalled
 import com.apkupdater.data.ui.getApp
-import com.apkupdater.data.ui.getVersion
 import com.apkupdater.data.ui.toApksData
 import com.apkupdater.prefs.Prefs
 import com.apkupdater.service.AptoideService
@@ -46,15 +45,30 @@ class AptoideRepository(
     fun updates(apps: List<AppInstalled>) = flow {
         val data = apps.map(AppInstalled::toApksData)
         val r = service
-            .findUpdates(ListAppsUpdatesRequest(data, query, buildFilterList(), buildStoreList()))
+            .findUpdates(ListAppsUpdatesRequest(data, query, buildFilterList(), buildStoreNames()))
             .list
-            .filter {
-                try {
-                    Version(cleanVersion(it.file.vername)) > Version(cleanVersion(apps.getVersion(it.packageName))) || (it.file.vercode.toLongOrNull() ?: 0L) > (apps.getApp(it.packageName)?.versionCode ?: 0L)
-                } catch (_: Exception) {
-                    false
+            .asSequence()
+            .filterNot { (_, _, _, file, _) ->
+                isIgnoredRelease(
+                    version = file.vername,
+                    ignorePreRelease = prefs.ignorePreRelease.get(),
+                    ignoreAlpha = prefs.ignoreAlpha.get(),
+                    ignoreBeta = prefs.ignoreBeta.get(),
+                )
+            }
+            .filter { (_, packageName, _, file, _) ->
+                val (_, _, installedVersion, installedVersionCode) =
+                    apps.getApp(packageName) ?: return@filter false
+                val candidateCode = file.vercode.toLongOrNull()?.takeIf { it > 0L }
+                if (candidateCode != null) {
+                    candidateCode > installedVersionCode
+                } else {
+                    runCatching {
+                        Version(cleanVersion(file.vername)) > Version(cleanVersion(installedVersion))
+                    }.getOrDefault(defaultValue = false)
                 }
             }
+            .toList()
         emit(r.map { it.toAppUpdate(apps.getApp(it.packageName)) })
     }.catch {
         emit(emptyList())
@@ -62,16 +76,29 @@ class AptoideRepository(
     }
 
     fun search(text: String) = flow {
-        val request = ListSearchAppsRequest(text, "10", query, buildFilterList(), buildStoreList())
-        val response = service.searchApps(request)
-        val updates = response.datalist.list.map{ it.toAppUpdate(null) }
+        val request = ListSearchAppsRequest(text, "10", query, buildFilterList(), buildStoreIds())
+        val (dataList) = service.searchApps(request)
+        val updates = dataList.list
+            .asSequence()
+            .filterNot { (_, _, _, file, _) ->
+                isIgnoredRelease(
+                    version = file.vername,
+                    ignorePreRelease = prefs.ignorePreRelease.get(),
+                    ignoreAlpha = prefs.ignoreAlpha.get(),
+                    ignoreBeta = prefs.ignoreBeta.get(),
+                )
+            }
+            .map { it.toAppUpdate(null) }
+            .toList()
         emit(Result.success(updates))
     }.catch {
         emit(Result.failure(it))
         Log.e("AptoideRepository", "Error searching.", it)
     }
 
-    private fun buildStoreList() = if (prefs.useSafeStores.get()) listOf(15L, 711454L) else emptyList()
+    private fun buildStoreIds() = if (prefs.useSafeStores.get()) listOf(15L, 711454L) else emptyList()
+
+    private fun buildStoreNames() = if (prefs.useSafeStores.get()) listOf("aptoide", "appstv") else emptyList()
 
     private fun buildFilterList(): String {
         val list = mutableListOf<String>()

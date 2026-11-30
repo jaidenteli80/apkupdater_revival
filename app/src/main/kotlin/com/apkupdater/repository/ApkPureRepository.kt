@@ -11,28 +11,32 @@ import com.apkupdater.data.ui.getApp
 import com.apkupdater.data.ui.getSignature
 import com.apkupdater.prefs.Prefs
 import com.apkupdater.service.ApkPureService
-import com.google.gson.Gson
+import com.google.gson.GsonBuilder
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 
 
 class ApkPureRepository(
-    gson: Gson,
     private val service: ApkPureService,
     private val prefs: Prefs,
 ) {
 
-    private val header = gson.toJson(DeviceHeader())
+    private val header = GsonBuilder().create().toJson(DeviceHeader())
 
     fun updates(apps: List<AppInstalled>) = flow {
-        val info = apps.map { AppInfoForUpdate(it.packageName, it.versionCode) }
-        val r = service.getAppUpdate(header, GetAppUpdate(info))
-        val updates = r.app_update_response.asSequence()
-            .filter { filterSignature(it.sign, apps.getSignature(it.package_name)) }
-            .filter { filterPreRelease(it) }
-            .filter { filterAlpha(it) }
-            .filter { filterBeta(it) }
-            .map { it.toAppUpdate(apps.getApp(it.package_name)) }
+        val info = apps.map { (_, packageName, _, versionCode) ->
+            AppInfoForUpdate(packageName, versionCode)
+        }
+        val (_, appUpdates) = service.getAppUpdate(header, GetAppUpdate(info))
+        val updates = appUpdates.asSequence()
+            .filter { (packageName, _, _, signatures) ->
+                filterSignature(signatures, apps.getSignature(packageName))
+            }
+            .filter(::filterPreRelease)
+            .map { response ->
+                val (packageName) = response
+                response.toAppUpdate(apps.getApp(packageName))
+            }
             .toList()
         emit(updates)
     }.catch {
@@ -41,18 +45,22 @@ class ApkPureRepository(
     }
 
     fun search(text: String) = flow {
-        val response = service.search(header, text)
-        val info = response.data.data.asSequence()
-            .mapNotNull { d ->
-                d.data.firstOrNull()?.takeIf { !it.ad }?.app_info?.let {
-                    AppInfoForUpdate(package_name = it.package_name, version_code = 0L, is_system = false)
+        val (_, searchData) = service.search(header, text)
+        val info = searchData.data.asSequence()
+            .mapNotNull { (results) ->
+                results.firstOrNull()?.let { (isAd, appInfo) ->
+                    if (isAd) {
+                        null
+                    } else {
+                        val (packageName) = appInfo
+                        AppInfoForUpdate(package_name = packageName, version_code = 0L, is_system = false)
+                    }
                 }
             }
             .toList()
-        val r = service.getAppUpdate(header, GetAppUpdate(info))
-        val updates = r.app_update_response.asSequence()
-            .filter { filterAlpha(it) }
-            .filter { filterBeta(it) }
+        val (_, appUpdates) = service.getAppUpdate(header, GetAppUpdate(info))
+        val updates = appUpdates.asSequence()
+            .filter(::filterPreRelease)
             .map { it.toAppUpdate(null) }
             .toList()
         emit(Result.success(updates))
@@ -61,25 +69,13 @@ class ApkPureRepository(
         emit(Result.failure(it))
     }
 
-    private fun filterPreRelease(update: AppUpdateResponse): Boolean {
-        val name = update.version_name.lowercase()
-        return when {
-            prefs.ignorePreRelease.get() && (name.contains("alpha") || name.contains("beta") || name.contains("rc") || name.contains("dev") || name.contains("preview")) -> false
-            prefs.ignoreAlpha.get() && name.contains("alpha") -> false
-            prefs.ignoreBeta.get() && name.contains("beta") -> false
-            else -> true
-        }
-    }
-
-    private fun filterAlpha(update: AppUpdateResponse) = when {
-        prefs.ignoreAlpha.get() && update.version_name.contains(other = "alpha", ignoreCase = true) -> false
-        else -> true
-    }
-
-    private fun filterBeta(update: AppUpdateResponse) = when {
-        prefs.ignoreBeta.get() && update.version_name.contains(other = "beta", ignoreCase = true) -> false
-        else -> true
-    }
+    private fun filterPreRelease(update: AppUpdateResponse): Boolean =
+        !isIgnoredRelease(
+            version = update.version_name,
+            ignorePreRelease = prefs.ignorePreRelease.get(),
+            ignoreAlpha = prefs.ignoreAlpha.get(),
+            ignoreBeta = prefs.ignoreBeta.get(),
+        )
 
     private fun filterSignature(signatures: List<String>, signature: String) = when {
         signatures.isEmpty() -> true

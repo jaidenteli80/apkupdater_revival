@@ -14,7 +14,7 @@ interface AptoideService {
     @POST("listSearchApps")
     suspend fun searchApps(@Body request: ListSearchAppsRequest): ListSearchAppsResponse
 
-    @POST("listAppsUpdates")
+    @POST("apps/getUpdates")
     suspend fun findUpdates(
         @Body request: ListAppsUpdatesRequest,
         @Header("X-Bypass-Cache") bypassCache: Boolean = true,
