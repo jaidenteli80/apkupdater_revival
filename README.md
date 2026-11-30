@@ -27,7 +27,7 @@ This revival is based on the APKUpdater Revival 3.x codebase, which is a full re
 
 ## Translations
 
-Want to help with translations? Open a [Pull Request](https://github.com/jaidenteli80/apkupdater_revival/pulls) or an [Issue](https://github.com/jaidenteli80/apkupdater_revival/issues) with the translated [strings.xml](https://github.com/jaidenteli80/apkupdater_revival/blob/V.1/app/src/main/res/values/strings.xml).
+Want to help with translations? Open a [Pull Request](https://github.com/jaidenteli80/apkupdater_revival/pulls) or an [Issue](https://github.com/jaidenteli80/apkupdater_revival/issues) with the translated [strings.xml](https://github.com/jaidenteli80/apkupdater_revival/blob/V_1/app/src/main/res/values/strings.xml).
 
 Existing translation credits:
 
