@@ -13,6 +13,7 @@ import com.apkupdater.data.ui.setProgress
 import com.apkupdater.data.ui.setStatus
 import com.apkupdater.prefs.Prefs
 import com.apkupdater.repository.SearchRepository
+import com.apkupdater.util.Clipboard
 import com.apkupdater.util.Downloader
 import com.apkupdater.util.InstallLog
 import com.apkupdater.util.SessionInstaller
@@ -37,7 +38,8 @@ class SearchViewModel(
     stringer: Stringer,
     installLog: InstallLog,
     notification: UpdatesNotification,
-) : InstallViewModel(downloader, installer, prefs, snackBar, stringer, installLog, notification) {
+    clipboard: Clipboard,
+) : InstallViewModel(downloader, installer, prefs, snackBar, stringer, installLog, notification, clipboard) {
 
     private val mutex = Mutex()
     private val state = MutableStateFlow<SearchUiState>(SearchUiState.Success(emptyList()))
@@ -54,7 +56,10 @@ class SearchViewModel(
     fun state(): StateFlow<SearchUiState> = state
 
     fun search(query: String) = viewModelScope.launchWithMutex(mutex, Dispatchers.IO) {
-        if (query.isEmpty()) return@launchWithMutex
+        if (query.isBlank()) {
+            state.value = SearchUiState.Success(emptyList())
+            return@launchWithMutex
+        }
         state.value = SearchUiState.Loading
         repository.search(query).collect { result ->
             result.onSuccess {
@@ -71,18 +76,18 @@ class SearchViewModel(
         if (currentState is SearchUiState.Success) {
             state.value = SearchUiState.Success(currentState.updates.toMutableList().setIsInstalling(id = id, b = false))
         }
-        installer.finish()
+        installer.cancel(id)
     }
 
     override fun finishInstall(id: Int) = viewModelScope.launchWithMutex(mutex, Dispatchers.IO) {
         state.value = SearchUiState.Success(state.value.mutableUpdates().removeId(id))
-        installer.finish()
+        installer.complete(id)
     }
 
     override fun downloadAndRootInstall(update: AppUpdate): Job = downloadAndInstall(update)
 
     override fun downloadAndInstall(update: AppUpdate): Job = viewModelScope.launch(Dispatchers.IO) {
-        if(installer.checkPermission()) {
+        if (installer.isRootInstallActive() || installer.checkPermission()) {
             val currentState = state.value
             if (currentState is SearchUiState.Success) {
                 state.value = SearchUiState.Success(currentState.updates.toMutableList().setIsInstalling(update.id, true))

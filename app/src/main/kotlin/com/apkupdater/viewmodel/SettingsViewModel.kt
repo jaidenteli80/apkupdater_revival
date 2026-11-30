@@ -18,12 +18,14 @@ import com.apkupdater.worker.UpdatesWorker
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.topjohnwu.superuser.Shell
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 
 class SettingsViewModel(
@@ -42,10 +44,6 @@ class SettingsViewModel(
 	private val _actionState = MutableStateFlow<ActionState>(ActionState.Idle)
 	val actionState: StateFlow<ActionState> = _actionState.asStateFlow()
 
-	fun setPortraitColumns(n: Int) = prefs.portraitColumns.put(n)
-	fun getPortraitColumns() = prefs.portraitColumns.get()
-	fun setLandscapeColumns(n: Int) = prefs.landscapeColumns.put(n)
-	fun getLandscapeColumns() = prefs.landscapeColumns.get()
 	fun setPlayTextAnimations(b: Boolean) = prefs.playTextAnimations.put(b)
 	fun getPlayTextAnimations() = prefs.playTextAnimations.get()
 	fun setIgnoreAlpha(b: Boolean) = prefs.ignoreAlpha.put(b)
@@ -68,14 +66,12 @@ class SettingsViewModel(
 	fun setUseAptoide(b: Boolean) = prefs.useAptoide.put(b)
 	fun getUseApkPure() = prefs.useApkPure.get()
 	fun setUseApkPure(b: Boolean) = prefs.useApkPure.put(b)
-	fun getAndroidTvUi() = prefs.androidTvUi.get()
-	fun setAndroidTvUi(b: Boolean) = prefs.androidTvUi.put(b)
 	fun getEnableAlarm() = prefs.enableAlarm.get()
 	fun getAlarmHour() = prefs.alarmHour.get()
 	fun getAlarmFrequency() = prefs.alarmFrequency.get()
 	fun getTheme() = prefs.theme.get()
 
-	private val _rootStatus = MutableStateFlow<Boolean>(prefs.rootInstall.get())
+	private val _rootStatus = MutableStateFlow(prefs.rootInstall.get())
 	val rootStatus = _rootStatus
 
 	fun setTheme(theme: Int) {
@@ -136,32 +132,51 @@ class SettingsViewModel(
 		_actionState.value = ActionState.Idle
 	}
 
-	fun copyAppList() = viewModelScope.launch(Dispatchers.IO) {
+	fun copyAppList() = viewModelScope.launch {
 		_actionState.value = ActionState.Loading("Generating App List...")
-		appsRepository.getApps().collectLatest { apps ->
-			apps.onSuccess {
-				clipboard.copy(gson.toJson(it), "App List")
-				_actionState.value = ActionState.Success("App List Copied to Clipboard")
-			}.onFailure {
-				_actionState.value = ActionState.Error("Failed to Generate App List")
+		try {
+			val apps = withContext(Dispatchers.IO) {
+				appsRepository.getApps().first().getOrThrow()
 			}
+			val appList = withContext(Dispatchers.IO) { gson.toJson(apps) }
+			withContext(Dispatchers.Main.immediate) {
+				clipboard.copy(appList, "App List")
+				_actionState.value = ActionState.Success("App List Copied to Clipboard")
+			}
+		} catch (cancelled: CancellationException) {
+			throw cancelled
+		} catch (error: Exception) {
+			installLog.logError("Could not generate or copy app list", error)
+			_actionState.value = ActionState.Error("Failed to generate or copy app list: ${error.message.orEmpty()}")
 		}
 	}
 
-	fun copyAppLogs() = viewModelScope.launch(Dispatchers.IO) {
-		_actionState.value = ActionState.Loading("Copying Logs...")
-		val rawLogs = installLog.logs().value.joinToString("\n")
-		val detailedLogs = buildString {
-			appendLine("=== APKUpdater Diagnostic Logs ===")
-			appendLine("App Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-			appendLine("Android SDK: ${Build.VERSION.SDK_INT} (Release: ${Build.VERSION.RELEASE})")
-			appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (Brand: ${Build.BRAND}, Product: ${Build.PRODUCT})")
-			appendLine("Root Enabled: ${prefs.rootInstall.get()}")
-			appendLine("----------------------------------------")
-			appendLine(rawLogs.ifEmpty { "No installation events recorded yet." })
+	fun copyAppLogs() = viewModelScope.launch {
+		_actionState.value = ActionState.Loading("Preparing Diagnostics...")
+		try {
+			val detailedLogs = withContext(Dispatchers.IO) {
+				val rawLogs = installLog.logs().value.joinToString("\n")
+				buildString {
+					appendLine("=== APKUpdater Revival Diagnostic Report ===")
+					appendLine("App Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+					appendLine("Package: ${BuildConfig.APPLICATION_ID}")
+					appendLine("Android SDK: ${Build.VERSION.SDK_INT} (Release: ${Build.VERSION.RELEASE})")
+					appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (Brand: ${Build.BRAND}, Product: ${Build.PRODUCT})")
+					appendLine("Root Install Enabled: ${prefs.rootInstall.get()}")
+					appendLine("----------------------------------------")
+					appendLine(rawLogs.ifEmpty { "No installation events recorded yet." })
+				}
+			}
+			withContext(Dispatchers.Main.immediate) {
+				clipboard.copy(detailedLogs, "APKUpdater Revival Diagnostics")
+				_actionState.value = ActionState.Success("Diagnostics Copied to Clipboard")
+			}
+		} catch (cancelled: CancellationException) {
+			throw cancelled
+		} catch (error: Exception) {
+			installLog.logError("Could not copy diagnostic logs", error)
+			_actionState.value = ActionState.Error("Could not copy diagnostics: ${error.message.orEmpty()}")
 		}
-		clipboard.copy(detailedLogs, "Detailed App Logs")
-		_actionState.value = ActionState.Success("Detailed Logs Copied to Clipboard")
 	}
 
 }

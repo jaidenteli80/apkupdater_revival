@@ -4,8 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version number (example: 1.1.0)"
+        description: "Semantic app version (example: 3.0.0)"
         required: true
+        default: "3.0.0"
         type: string
 
       release_type:
@@ -17,8 +18,9 @@ on:
           - Pre-release
 
       release_notes:
-        description: "Write exactly what you want included in the release notes"
-        required: true
+        description: "Release notes shown on GitHub and in the app"
+        required: false
+        default: "APKUpdater Revival release"
         type: string
 
 permissions:
@@ -65,13 +67,21 @@ jobs:
 
       - name: Set release information
         shell: bash
+        env:
+          RELEASE_VERSION_INPUT: ${{ inputs.version }}
+          RELEASE_TYPE_INPUT: ${{ inputs.release_type }}
         run: |
           set -euo pipefail
 
-          VERSION="${{ inputs.version }}"
-          RELEASE_TYPE="${{ inputs.release_type }}"
+          VERSION="$RELEASE_VERSION_INPUT"
+          RELEASE_TYPE="$RELEASE_TYPE_INPUT"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo "::error::Version must use semantic versioning, for example 3.0.0 or 3.1.0-beta.1."
+            exit 1
+          fi
 
-          if [[ "${RELEASE_TYPE}" == "Stable Release" ]]; then
+          VERSION_CODE=$((300 + GITHUB_RUN_NUMBER))
+          if [[ "$RELEASE_TYPE" == "Stable Release" ]]; then
             PRERELEASE="false"
             TYPE_NAME="stable"
           else
@@ -79,18 +89,20 @@ jobs:
             TYPE_NAME="pre-release"
           fi
 
-          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
-          echo "RELEASE_TYPE=${TYPE_NAME}" >> "$GITHUB_ENV"
-          echo "PRERELEASE=${PRERELEASE}" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "RELEASE_TYPE=$TYPE_NAME" >> "$GITHUB_ENV"
+          echo "PRERELEASE=$PRERELEASE" >> "$GITHUB_ENV"
 
           echo "=========================================="
           echo " APKUpdater Revival"
           echo "=========================================="
-          echo "Version:      ${VERSION}"
-          echo "Release type: ${TYPE_NAME}"
-          echo "Run number:   ${GITHUB_RUN_NUMBER}"
-          echo "Branch:       ${GITHUB_REF_NAME}"
-          echo "Commit:       ${GITHUB_SHA}"
+          echo "Version:      $VERSION"
+          echo "Version code: $VERSION_CODE"
+          echo "Release type: $TYPE_NAME"
+          echo "Run number:   $GITHUB_RUN_NUMBER"
+          echo "Branch:       $GITHUB_REF_NAME"
+          echo "Commit:       $GITHUB_SHA"
           echo "=========================================="
 
       # ==========================================
@@ -122,6 +134,31 @@ jobs:
         shell: bash
         run: |
           chmod +x ./gradlew
+
+      - name: Configure release signing
+        shell: bash
+        env:
+          APKUPDATER_SIGNING_KEYSTORE_BASE64: ${{ secrets.APKUPDATER_SIGNING_KEYSTORE_BASE64 }}
+          APKUPDATER_SIGNING_STORE_PASSWORD: ${{ secrets.APKUPDATER_SIGNING_STORE_PASSWORD }}
+          APKUPDATER_SIGNING_KEY_ALIAS: ${{ secrets.APKUPDATER_SIGNING_KEY_ALIAS }}
+          APKUPDATER_SIGNING_KEY_PASSWORD: ${{ secrets.APKUPDATER_SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$APKUPDATER_SIGNING_KEYSTORE_BASE64" || -z "$APKUPDATER_SIGNING_STORE_PASSWORD" || -z "$APKUPDATER_SIGNING_KEY_ALIAS" || -z "$APKUPDATER_SIGNING_KEY_PASSWORD" ]]; then
+            echo "::error::Configure the four APKUPDATER_SIGNING_* GitHub Actions secrets before publishing."
+            exit 1
+          fi
+
+          umask 077
+          KEYSTORE_PATH="$RUNNER_TEMP/apkupdater-release.jks"
+          printf '%s' "$APKUPDATER_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          {
+            printf 'sdk.dir=%s\n' "$ANDROID_HOME"
+            printf 'keystore.file=%s\n' "$KEYSTORE_PATH"
+            printf 'keystore.password=%s\n' "$APKUPDATER_SIGNING_STORE_PASSWORD"
+            printf 'keystore.keyalias=%s\n' "$APKUPDATER_SIGNING_KEY_ALIAS"
+            printf 'keystore.keypassword=%s\n' "$APKUPDATER_SIGNING_KEY_PASSWORD"
+          } > local.properties
 
       - name: Clean project
         shell: bash
@@ -156,12 +193,14 @@ jobs:
       # BUILD APK
       # ==========================================
 
-      - name: Build APK
+      - name: Build signed release APK
         shell: bash
         run: |
           set -euo pipefail
 
-          ./gradlew assembleDebug \
+          ./gradlew assembleRelease \
+            -PappVersionName="$VERSION" \
+            -PappVersionCode="$VERSION_CODE" \
             --no-daemon \
             --stacktrace
 
@@ -174,46 +213,18 @@ jobs:
         run: |
           set -euo pipefail
 
-          APK_SOURCE="$(find . \
-            -type f \
-            -name '*.apk' \
-            -path '*/build/outputs/apk/*' \
-            -print \
-            | sort \
-            | head -n 1)"
-
-          if [[ -z "${APK_SOURCE}" ]]; then
-            echo "❌ No APK was produced."
-            echo ""
-            echo "APK files found:"
-            find . -type f -name '*.apk' -print || true
+          APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
+          if [[ ! -s "$APK_SOURCE" ]]; then
+            echo "::error::The signed release APK was not produced at $APK_SOURCE."
+            find app/build/outputs/apk -type f -name '*.apk' -print || true
             exit 1
           fi
-
-          echo "APK source:"
-          echo "${APK_SOURCE}"
 
           mkdir -p release
-
           FINAL_APK="release/APKUpdater-Revival-${VERSION}.apk"
-
-          cp "${APK_SOURCE}" "${FINAL_APK}"
-
-          if [[ ! -f "${FINAL_APK}" ]]; then
-            echo "❌ Failed to copy APK."
-            exit 1
-          fi
-
-          if [[ ! -s "${FINAL_APK}" ]]; then
-            echo "❌ APK is empty."
-            exit 1
-          fi
-
-          echo "APK_PATH=${FINAL_APK}" >> "$GITHUB_ENV"
-
-          echo ""
-          echo "Final APK:"
-          echo "${FINAL_APK}"
+          cp "$APK_SOURCE" "$FINAL_APK"
+          echo "APK_PATH=$FINAL_APK" >> "$GITHUB_ENV"
+          echo "Final APK: $FINAL_APK"
 
       # ==========================================
       # VERIFY APK
@@ -236,6 +247,26 @@ jobs:
 
           APK_SIZE="$(stat -c%s "${APK_PATH}")"
           APK_SHA256="$(sha256sum "${APK_PATH}" | awk '{print $1}')"
+          APK_SIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          if [[ -z "$APK_SIGNER" ]]; then
+            echo "::error::Android apksigner was not found."
+            exit 1
+          fi
+          "$APK_SIGNER" verify --verbose "$APK_PATH"
+
+          APK_ANALYZER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name apkanalyzer | sort -V | tail -n 1)"
+          if [[ -z "$APK_ANALYZER" ]]; then
+            echo "::error::Android apkanalyzer was not found."
+            exit 1
+          fi
+          ACTUAL_PACKAGE="$("$APK_ANALYZER" manifest application-id "$APK_PATH")"
+          ACTUAL_VERSION="$("$APK_ANALYZER" manifest version-name "$APK_PATH")"
+          ACTUAL_VERSION_CODE="$("$APK_ANALYZER" manifest version-code "$APK_PATH")"
+          if [[ "$ACTUAL_PACKAGE" != "com.apkupdater" || "$ACTUAL_VERSION" != "$VERSION" || "$ACTUAL_VERSION_CODE" != "$VERSION_CODE" ]]; then
+            echo "::error::APK metadata does not match the requested application version."
+            echo "Package=$ACTUAL_PACKAGE Version=$ACTUAL_VERSION Code=$ACTUAL_VERSION_CODE"
+            exit 1
+          fi
 
           echo "=========================================="
           echo " APK VERIFIED"
@@ -254,22 +285,23 @@ jobs:
 
       - name: Create release notes
         shell: bash
+        env:
+          RELEASE_NOTES_INPUT: ${{ inputs.release_notes }}
         run: |
           set -euo pipefail
 
-          cat > final-release-notes.md <<'EOF'
-          ${{ inputs.release_notes }}
-          EOF
-
-          if [[ ! -s "final-release-notes.md" ]]; then
-            echo "❌ Release notes are empty."
-            exit 1
-          fi
+          {
+            if [[ -n "$RELEASE_NOTES_INPUT" ]]; then
+              printf '%s\n\n' "$RELEASE_NOTES_INPUT"
+            else
+              printf '%s\n\n' "APKUpdater Revival $VERSION"
+            fi
+            printf '<!-- APKUPDATER_VERSION_CODE: %s -->\n' "$VERSION_CODE"
+          } > final-release-notes.md
 
           echo "=========================================="
           echo " RELEASE NOTES"
           echo "=========================================="
-
           cat final-release-notes.md
 
       # ==========================================
@@ -280,7 +312,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: APKUpdater-Revival-${{ inputs.version }}-run-${{ github.run_number }}
-          path: ${{ env.APK_PATH }}
+          path: release/APKUpdater-Revival-${{ inputs.version }}.apk
           if-no-files-found: error
           archive: false
 
@@ -305,14 +337,14 @@ jobs:
 
           draft: false
 
-          prerelease: ${{ env.PRERELEASE }}
+          prerelease: ${{ inputs.release_type == 'Pre-release' }}
 
-          make_latest: ${{ env.RELEASE_TYPE == 'stable' }}
+          make_latest: ${{ inputs.release_type == 'Stable Release' }}
 
           target_commitish: ${{ github.sha }}
 
           files: |
-            ${{ env.APK_PATH }}
+            release/APKUpdater-Revival-${{ inputs.version }}.apk
 
       # ==========================================
       # FINAL SUMMARY
@@ -331,6 +363,7 @@ jobs:
             echo "|---|---|"
             echo "| App | \`APKUpdater Revival\` |"
             echo "| Version | \`${VERSION}\` |"
+            echo "| Version code | \`${VERSION_CODE}\` |"
             echo "| Type | \`${RELEASE_TYPE}\` |"
             echo "| Run | \`${GITHUB_RUN_NUMBER}\` |"
             echo "| Tag | \`v${VERSION}-build-${GITHUB_RUN_NUMBER}\` |"

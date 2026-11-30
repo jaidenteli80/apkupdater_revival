@@ -41,12 +41,10 @@ class AppsRepository(
 	private fun ignoredApps() = prefs.ignoredApps.get()
 
 	@Suppress("DEPRECATION")
-	private fun getSignatureFlag(): Int {
-		return if (Build.VERSION.SDK_INT >= 28) {
-			PackageManager.GET_SIGNING_CERTIFICATES
-		} else {
-			PackageManager.GET_SIGNATURES
-		}
+	private fun getSignatureFlag(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+		PackageManager.GET_SIGNING_CERTIFICATES
+	} else {
+		PackageManager.GET_SIGNATURES
 	}
 
 	@Suppress("DEPRECATION")

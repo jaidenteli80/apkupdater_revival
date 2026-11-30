@@ -194,6 +194,7 @@ fun AppNavHost(
 	modifier = Modifier.padding(padding)
 ) {
 	composable(Screen.Apps.route) { AppsScreen(appsViewModel) }
+	composable(Screen.Search.route) { SearchScreen(appsViewModel) }
 	composable(Screen.Updates.route) { UpdatesScreen(updatesViewModel) }
 	composable(Screen.Settings.route) { SettingsScreen(settingsViewModel) }
 }

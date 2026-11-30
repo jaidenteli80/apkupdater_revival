@@ -10,12 +10,15 @@ import com.apkupdater.data.ui.AppInstallStatus
 import com.apkupdater.data.ui.AppUpdate
 import com.apkupdater.data.ui.Link
 import com.apkupdater.prefs.Prefs
+import com.apkupdater.util.Clipboard
 import com.apkupdater.util.Downloader
 import com.apkupdater.util.InstallLog
 import com.apkupdater.util.SessionInstaller
 import com.apkupdater.util.SnackBar
 import com.apkupdater.util.Stringer
+import com.apkupdater.data.snack.TextSnack
 import com.apkupdater.util.UpdatesNotification
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,7 +27,7 @@ import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.jsoup.Jsoup
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 sealed class InstallDialogState {
@@ -33,7 +36,11 @@ sealed class InstallDialogState {
     data object PermissionRequired : InstallDialogState()
     data object PermissionDenied : InstallDialogState()
     data class SelfUpdateRequired(val selfUpdate: AppUpdate) : InstallDialogState()
-    data class GenericError(val title: String, val message: String) : InstallDialogState()
+    data class GenericError(
+        val title: String,
+        val message: String,
+        val copyText: String = message,
+    ) : InstallDialogState()
 }
 
 
@@ -45,6 +52,7 @@ abstract class InstallViewModel(
     protected val stringer: Stringer,
     protected val installLog: InstallLog,
     protected val notification: UpdatesNotification,
+    protected val clipboard: Clipboard,
 ): ViewModel() {
 
     private var lastProgressUpdate = 0L
@@ -61,6 +69,31 @@ abstract class InstallViewModel(
         _dialogState.value = InstallDialogState.Idle
     }
 
+    fun copyError(message: String) = viewModelScope.launch {
+        val report = buildString {
+            appendLine("=== APKUpdater Revival installation error ===")
+            appendLine("App Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            appendLine("Android SDK: ${android.os.Build.VERSION.SDK_INT} (Release: ${android.os.Build.VERSION.RELEASE})")
+            appendLine()
+            appendLine(message)
+            appendLine()
+            appendLine("Recent install logs:")
+            appendLine(installLog.logs().value.takeLast(40).joinToString("\n").ifEmpty { "No install logs recorded." })
+        }
+
+        try {
+            withContext(Dispatchers.Main.immediate) {
+                clipboard.copy(report, "APKUpdater Revival Error")
+            }
+            snackBar.snackBar(viewModelScope, TextSnack("Error details copied to clipboard."))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            installLog.logError("Could not copy installation error", error)
+            snackBar.snackBar(viewModelScope, TextSnack("Could not copy error details."))
+        }
+    }
+
     fun openPermissionSettings() {
         _dialogState.value = InstallDialogState.Idle
         waitingForPermission = true
@@ -70,7 +103,7 @@ abstract class InstallViewModel(
     fun checkPermissionOnResume() {
         if (waitingForPermission) {
             waitingForPermission = false
-            if (!prefs.rootInstall.get() && !installer.checkPermission()) {
+            if (!installer.isRootInstallActive() && !installer.checkPermission()) {
                 _dialogState.value = InstallDialogState.PermissionDenied
             }
         }
@@ -139,7 +172,7 @@ abstract class InstallViewModel(
             return
         }
 
-        if (!prefs.rootInstall.get() && !installer.checkPermission()) {
+        if (!installer.isRootInstallActive() && !installer.checkPermission()) {
             installLog.log("Permission required for ${update.packageName}")
             _dialogState.value = InstallDialogState.PermissionRequired
             return
@@ -148,7 +181,7 @@ abstract class InstallViewModel(
         notification.showStatus(update.name, stringer.get(R.string.notif_checking))
         updateAppStatus(update.id, stringer.get(R.string.notif_checking))
         
-        val job = if (prefs.rootInstall.get()) {
+        val job = if (installer.isRootInstallActive()) {
             installLog.log("Starting root install for ${update.name}")
             downloadAndRootInstall(update)
         } else {
@@ -211,55 +244,61 @@ abstract class InstallViewModel(
         }
     }.launchIn(viewModelScope)
 
-    protected suspend fun downloadAndInstall(id: Int, packageName: String, link: Link) = runCatching {
+    protected suspend fun downloadAndInstall(id: Int, packageName: String, link: Link) {
         installLog.emitProgress(AppInstallProgress(id, 0L))
         installLog.log("Download started for $packageName")
         notification.showStatus(packageName, stringer.get(R.string.notif_downloading))
         updateAppStatus(id, stringer.get(R.string.notif_downloading))
-        
-        when (link) {
-            Link.Empty -> { 
-                Log.e("InstallViewModel", "downloadAndInstall: Unsupported.")
-                installLog.log("Error: Unsupported link for $packageName")
+
+        try {
+            val rootInstall = installer.isRootInstallActive()
+            val started = when (link) {
+                Link.Empty -> throw IOException("This source did not provide a download URL.")
+                is Link.Url -> downloadAndInstallFromUrl(id, packageName, link.link, link.size)
+                is Link.Xapk -> downloadAndInstallFromUrl(id, packageName, link.link, 0L)
             }
-            is Link.Url -> {
-                val downloadUrl = link.link
-                val response = downloader.downloadResponse(downloadUrl)
-                val contentLength = response?.body?.contentLength() ?: -1L
-                val totalSize = if (contentLength > 0) contentLength else (link.size.takeIf { it > 0 } ?: (15 * 1024 * 1024L))
-                installLog.emitProgress(AppInstallProgress(id, 0L, totalSize))
-                
-                val isXapk = downloadUrl.contains(".xapk", ignoreCase = true)
-                response?.body?.byteStream()?.let { stream ->
-                    if (isXapk) {
-                        installer.installXapk(id, packageName, stream)
-                    } else {
-                        installer.install(id, packageName, stream)
-                    }
-                }
-            }
-            is Link.Xapk -> {
-                val response = downloader.downloadResponse(link.link)
-                val contentLength = response?.body?.contentLength() ?: -1L
-                val totalSize = if (contentLength > 0) contentLength else 20 * 1024 * 1024L
-                installLog.emitProgress(AppInstallProgress(id, 0L, totalSize))
-                response?.body?.byteStream()?.let { stream ->
-                    installer.installXapk(id, packageName, stream)
-                }
-            }
+            if (!started || rootInstall) return
+
+            val nextStatus = stringer.get(R.string.notif_confirm)
+            installLog.log("$nextStatus $packageName")
+            notification.showStatus(packageName, nextStatus)
+            updateAppStatus(id, nextStatus)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e("InstallViewModel", "Error in downloadAndInstall.", error)
+            installLog.logError("Download failed for $packageName", error)
+            val message = "Download failed: ${error.message ?: "The source did not return a usable APK."}"
+            installLog.log("$message for $packageName")
+            notification.showStatus(packageName, stringer.get(R.string.notif_failed))
+            installLog.emitStatus(
+                AppInstallStatus(
+                    success = false,
+                    id = id,
+                    snack = true,
+                    errorMessage = message
+                )
+            )
         }
-        
-        val isRoot = prefs.rootInstall.get()
-        val nextStatus = if (isRoot) R.string.notif_installing else R.string.notif_confirm
-        
-        installLog.log("${stringer.get(nextStatus)} $packageName")
-        notification.showStatus(packageName, stringer.get(nextStatus))
-        updateAppStatus(id, stringer.get(nextStatus))
-    }.getOrElse {
-        Log.e("InstallViewModel", "Error in downloadAndInstall.", it)
-        installLog.log("Download error for $packageName: ${it.message}")
-        notification.showStatus(packageName, stringer.get(R.string.notif_failed))
-        cancelInstall(id)
+    }
+
+    private suspend fun downloadAndInstallFromUrl(
+        id: Int,
+        packageName: String,
+        url: String,
+        declaredSize: Long
+    ): Boolean {
+        val response = downloader.downloadResponse(url)
+            ?: throw IOException("The source could not download the file.")
+        response.use {
+            val body = it.body
+            val responseSize = body.contentLength()
+            val totalSize = responseSize.takeIf { size -> size > 0 }
+                ?: declaredSize.takeIf { size -> size > 0 }
+                ?: 0L
+            installLog.emitProgress(AppInstallProgress(id, 0L, totalSize))
+            return installer.install(id, packageName, body.byteStream())
+        }
     }
 
     open fun cancelInstall(id: Int): Job {

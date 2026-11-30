@@ -14,6 +14,7 @@ import com.apkupdater.data.ui.setStatus
 import com.apkupdater.prefs.Prefs
 import com.apkupdater.repository.UpdatesRepository
 import com.apkupdater.util.Badger
+import com.apkupdater.util.Clipboard
 import com.apkupdater.util.Downloader
 import com.apkupdater.util.InstallLog
 import com.apkupdater.util.SessionInstaller
@@ -44,7 +45,8 @@ class UpdatesViewModel(
 	stringer: Stringer,
 	installLog: InstallLog,
 	notification: UpdatesNotification,
-) : InstallViewModel(downloader, installer, prefs, snackBar, stringer, installLog, notification) {
+	clipboard: Clipboard,
+) : InstallViewModel(downloader, installer, prefs, snackBar, stringer, installLog, notification, clipboard) {
 
 	private val mutex = Mutex()
 	private val state = MutableStateFlow<UpdatesUiState>(UpdatesUiState.Loading(UpdateStage.CONNECTING, 0f))
@@ -134,7 +136,7 @@ class UpdatesViewModel(
 	}
 
 	fun installAll() = viewModelScope.launchWithMutex(mutex, Dispatchers.IO) {
-		val isRoot = prefs.rootInstall.get()
+		val isRoot = installer.isRootInstallActive()
 		if (isRoot || installer.checkPermission()) {
 			val currentUpdates = state.value.updates()
 			val toInstall = currentUpdates.filter { !it.isInstalling && !it.isPersistent }
@@ -168,14 +170,14 @@ class UpdatesViewModel(
 		(state.value as? UpdatesUiState.Success)?.let { currentState ->
 			state.value = UpdatesUiState.Success(currentState.updates.toMutableList().setIsInstalling(id = id, b = false))
 		}
-		installer.finish()
+		installer.cancel(id)
 	}
 
 	override fun finishInstall(id: Int) = viewModelScope.launchWithMutex(mutex, Dispatchers.IO) {
 		(state.value as? UpdatesUiState.Success)?.let { currentState ->
 			state.value = UpdatesUiState.Success(currentState.updates.toMutableList().removeId(id))
 		}
-		installer.finish()
+		installer.complete(id)
 	}
 
 	override fun downloadAndRootInstall(update: AppUpdate): Job = viewModelScope.launch(Dispatchers.IO) {
@@ -186,7 +188,7 @@ class UpdatesViewModel(
 	}
 
 	override fun downloadAndInstall(update: AppUpdate): Job = viewModelScope.launch(Dispatchers.IO) {
-		if (installer.checkPermission()) {
+		if (installer.isRootInstallActive() || installer.checkPermission()) {
 			val currentState = state.value
 			if (currentState is UpdatesUiState.Success) {
 				state.value = UpdatesUiState.Success(currentState.updates.toMutableList().setIsInstalling(update.id, true))
@@ -208,8 +210,9 @@ class UpdatesViewModel(
 
 		if (!log.success && !log.errorMessage.isNullOrEmpty()) {
 			_dialogState.value = InstallDialogState.GenericError(
-				"Installation Notice",
-				cleanErrorMessage(log.errorMessage)
+				title = "Installation Notice",
+				message = cleanErrorMessage(log.errorMessage),
+				copyText = log.errorMessage
 			)
 		}
 	}

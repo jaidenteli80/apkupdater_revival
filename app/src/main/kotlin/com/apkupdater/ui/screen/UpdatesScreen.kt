@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -33,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -61,11 +61,9 @@ import com.apkupdater.data.ui.UpdateStage
 import com.apkupdater.data.ui.UpdatesUiState
 import com.apkupdater.prefs.Prefs
 import com.apkupdater.ui.component.EmptyGrid
-import com.apkupdater.ui.component.InstalledGrid
 import com.apkupdater.ui.component.RefreshIcon
 import com.apkupdater.ui.component.TvInstalledGrid
 import com.apkupdater.ui.component.TvUpdateItem
-import com.apkupdater.ui.component.UpdateItem
 import com.apkupdater.ui.theme.statusBarColor
 import com.apkupdater.util.formatBytes
 import com.apkupdater.viewmodel.InstallDialogState
@@ -99,7 +97,7 @@ fun UpdatesScreen(viewModel: UpdatesViewModel) {
 					Button(onClick = { viewModel.dismissDialog() }) {
 						Text("OK")
 					}
-				}
+				},
 			)
 		}
 		is InstallDialogState.PermissionRequired -> {
@@ -116,7 +114,7 @@ fun UpdatesScreen(viewModel: UpdatesViewModel) {
 					Button(onClick = { viewModel.dismissDialog() }) {
 						Text("Cancel")
 					}
-				}
+				},
 			)
 		}
 		is InstallDialogState.PermissionDenied -> {
@@ -137,11 +135,13 @@ fun UpdatesScreen(viewModel: UpdatesViewModel) {
 				title = { Text("APKUpdater Update Required") },
 				text = { Text("A new update for APKUpdater Revival (${dialog.selfUpdate.version}) is available. Please update APKUpdater Revival first before updating other applications.") },
 				confirmButton = {
-					Button(onClick = {
-						val selfUpdate = dialog.selfUpdate
-						viewModel.dismissDialog()
-						viewModel.install(selfUpdate, viewModel.state().value.updates())
-					}) {
+					Button(
+						onClick = {
+							val selfUpdate = dialog.selfUpdate
+							viewModel.dismissDialog()
+							viewModel.install(selfUpdate, viewModel.state().value.updates())
+						},
+					) {
 						Text("Update APKUpdater")
 					}
 				},
@@ -161,6 +161,14 @@ fun UpdatesScreen(viewModel: UpdatesViewModel) {
 					Button(onClick = { viewModel.dismissDialog() }) {
 						Text("OK")
 					}
+				},
+				dismissButton = {
+					TextButton(onClick = {
+						viewModel.copyError(dialog.copyText)
+						viewModel.dismissDialog()
+					}) {
+						Text(stringResource(R.string.copy_error))
+					}
 				}
 			)
 		}
@@ -174,7 +182,6 @@ fun UpdatesScreen(viewModel: UpdatesViewModel) {
 	}
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UpdatesTopBar(
 	viewModel: UpdatesViewModel,
@@ -225,7 +232,13 @@ fun UpdatesTopBar(
 
 @Composable
 fun UpdatesScreenLoading(viewModel: UpdatesViewModel, stage: UpdateStage, progress: Float) = Column {
-	UpdatesTopBar(viewModel, false, "", {}, {})
+	UpdatesTopBar(
+		viewModel = viewModel,
+		isSearching = false,
+		searchQuery = "",
+		onSearchQueryChanged = {},
+		onSearchToggle = {},
+	)
 	Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
 		Column(
 			horizontalAlignment = Alignment.CenterHorizontally,
@@ -251,7 +264,13 @@ fun UpdatesScreenLoading(viewModel: UpdatesViewModel, stage: UpdateStage, progre
 
 @Composable
 fun UpdatesScreenError(viewModel: UpdatesViewModel, message: String?) = Column {
-	UpdatesTopBar(viewModel, false, "", {}, {})
+	UpdatesTopBar(
+		viewModel = viewModel,
+		isSearching = false,
+		searchQuery = "",
+		onSearchQueryChanged = {},
+		onSearchToggle = {},
+	)
 	Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
 		Column(horizontalAlignment = Alignment.CenterHorizontally) {
 			Text(text = message ?: stringResource(R.string.something_went_wrong))
@@ -263,13 +282,18 @@ fun UpdatesScreenError(viewModel: UpdatesViewModel, message: String?) = Column {
 	}
 }
 
+private fun AppUpdate.isInstallingOrFailed(): Boolean = when {
+	isInstalling -> true
+	error != null -> true
+	else -> false
+}
+
 @Composable
 fun UpdatesScreenSuccess(
 	viewModel: UpdatesViewModel,
 	updates: List<AppUpdate>
 ) = Column {
 	val prefs = koinInject<Prefs>()
-	val tv = prefs.androidTvUi.get()
 	val isRoot = prefs.rootInstall.get()
 
 	var isSearching by remember { mutableStateOf(false) }
@@ -277,12 +301,14 @@ fun UpdatesScreenSuccess(
 
 	val filteredUpdates = remember(updates, searchQuery) {
 		if (searchQuery.isEmpty()) updates
-		else updates.filter { it.name.contains(searchQuery, true) || it.packageName.contains(searchQuery, true) }
+		else updates.filter { (name, packageName) ->
+			name.contains(searchQuery, ignoreCase = true) || packageName.contains(searchQuery, ignoreCase = true)
+		}
 	}
 
 	UpdatesTopBar(viewModel, isSearching, searchQuery, { searchQuery = it }, { isSearching = !isSearching; if (!isSearching) searchQuery = "" })
 
-    val installingApps = updates.filter { (it.isInstalling || it.error != null) }
+    val installingApps = updates.filter(AppUpdate::isInstallingOrFailed)
     AnimatedVisibility(
         visible = installingApps.isNotEmpty(),
         enter = fadeIn() + expandVertically(),
@@ -396,10 +422,10 @@ fun UpdatesScreenSuccess(
         }
     }
 
-	when {
-		filteredUpdates.isEmpty() -> EmptyGrid(stringResource(R.string.no_updates_found))
-		tv -> TvGrid(viewModel, filteredUpdates)
-		!tv -> Grid(viewModel, filteredUpdates)
+	if (filteredUpdates.isEmpty()) {
+		EmptyGrid(stringResource(R.string.no_updates_found))
+	} else {
+		TvGrid(viewModel, filteredUpdates)
 	}
 }
 
@@ -414,17 +440,5 @@ fun TvGrid(
 			{ viewModel.install(update, updates) },
 			{ viewModel.ignoreVersion(update.id) }
 		)
-	}
-}
-
-@Composable
-fun Grid(
-	viewModel: UpdatesViewModel,
-	updates: List<AppUpdate>
-) = InstalledGrid {
-	items(updates) { update ->
-		UpdateItem(update) {
-			viewModel.install(update, updates)
-		}
 	}
 }

@@ -52,8 +52,7 @@
 
         <receiver
             android:name=".util.InstallReceiver"
-            android:exported="true"
-            tools:ignore="ExportedReceiver">
+            android:exported="false">
             <intent-filter>
                 <action android:name="com.apkupdater.INSTALL_ACTION" />
             </intent-filter>

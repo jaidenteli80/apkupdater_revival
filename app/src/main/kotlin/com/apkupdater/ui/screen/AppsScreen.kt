@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -47,16 +48,12 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.apkupdater.R
 import com.apkupdater.data.ui.AppsUiState
-import com.apkupdater.prefs.Prefs
 import com.apkupdater.ui.component.DefaultErrorScreen
-import com.apkupdater.ui.component.InstalledGrid
-import com.apkupdater.ui.component.InstalledItem
 import com.apkupdater.ui.component.LoadingGrid
 import com.apkupdater.ui.component.TvInstalledGrid
 import com.apkupdater.ui.component.TvInstalledItem
 import com.apkupdater.ui.theme.statusBarColor
 import com.apkupdater.viewmodel.AppsViewModel
-import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 
 
@@ -122,16 +119,37 @@ fun FilterRow(
         FilterChip(
             selected = !excludeSystem,
             onClick = { viewModel.onSystemClick() },
+            leadingIcon = {
+                Icon(
+                    painterResource(if (excludeSystem) R.drawable.ic_system_off else R.drawable.ic_system),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
             label = { Text(if (!excludeSystem) "System Apps: Shown" else "System Apps: Hidden") }
         )
         FilterChip(
             selected = !excludeAppStore,
             onClick = { viewModel.onAppStoreClick() },
+            leadingIcon = {
+                Icon(
+                    painterResource(if (excludeAppStore) R.drawable.ic_appstore_off else R.drawable.ic_appstore),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
             label = { Text(if (!excludeAppStore) "Store Apps: Shown" else "Store Apps: Hidden") }
         )
         FilterChip(
             selected = !excludeDisabled,
             onClick = { viewModel.onDisabledClick() },
+            leadingIcon = {
+                Icon(
+                    painterResource(if (excludeDisabled) R.drawable.ic_disabled_off else R.drawable.ic_disabled),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
             label = { Text(if (!excludeDisabled) "Disabled Apps: Shown" else "Disabled Apps: Hidden") }
         )
     }
@@ -159,17 +177,9 @@ fun AppsScreenSuccess(viewModel: AppsViewModel, state: AppsUiState.Success) = Co
             )
         }
     } else {
-        if (koinInject<Prefs>().androidTvUi.get()) {
-            TvInstalledGrid {
-                items(filteredApps) {
-                    TvInstalledItem(it) { app -> viewModel.ignore(app) }
-                }
-            }
-        } else {
-            InstalledGrid {
-                items(filteredApps) {
-                    InstalledItem(it) { app -> viewModel.ignore(app) }
-                }
+        TvInstalledGrid {
+            items(filteredApps) {
+                TvInstalledItem(it) { app -> viewModel.ignore(app) }
             }
         }
     }

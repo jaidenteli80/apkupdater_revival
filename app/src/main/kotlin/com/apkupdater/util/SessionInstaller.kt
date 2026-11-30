@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
+import android.os.Environment
 import android.provider.Settings
 import android.util.Log
 import androidx.core.net.toUri
@@ -15,10 +16,13 @@ import com.apkupdater.data.ui.AppInstallStatus
 import com.apkupdater.data.ui.AppInstallProgress
 import com.apkupdater.prefs.Prefs
 import com.topjohnwu.superuser.Shell
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 
 class SessionInstaller(
@@ -28,20 +32,21 @@ class SessionInstaller(
 ) {
     companion object {
         const val INSTALL_ACTION = "com.apkupdater.INSTALL_ACTION"
+        const val EXTRA_INSTALL_ID = "com.apkupdater.extra.INSTALL_ID"
     }
 
-    init {
-        val installer = context.packageManager.packageInstaller
-        installer.mySessions.forEach { try { installer.abandonSession(it.sessionId) } catch (_: Exception) {} }
-    }
+    private data class ApkEntry(val file: File, val installerName: String)
+
+    private val activeSessions = ConcurrentHashMap<Int, Int>()
+    private val packageNamePattern = Regex("""[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+""")
 
     fun checkPermission(): Boolean {
-        return if (Build.VERSION.SDK_INT >= 26) {
-            context.packageManager.canRequestPackageInstalls()
-        } else {
-            true
-        }
+        if (Build.VERSION.SDK_INT < 26) return true
+        return context.packageManager.canRequestPackageInstalls()
     }
+
+    fun isRootInstallActive(): Boolean =
+        prefs.rootInstall.get() && runCatching { Shell.getShell().isRoot }.getOrDefault(defaultValue = false)
 
     fun openInstallSettings() {
         if (Build.VERSION.SDK_INT >= 26) {
@@ -53,103 +58,220 @@ class SessionInstaller(
         }
     }
 
-    fun finish() {
-        val installer = context.packageManager.packageInstaller
-        installer.mySessions.forEach { try { installer.abandonSession(it.sessionId) } catch (_: Exception) {} }
+    fun cancel(id: Int) {
+        activeSessions.remove(id)?.let { sessionId ->
+            runCatching { context.packageManager.packageInstaller.abandonSession(sessionId) }
+        }
     }
 
-    suspend fun installXapk(id: Int, packageName: String, stream: InputStream) {
-        install(id, packageName, stream)
+    fun complete(id: Int) {
+        activeSessions.remove(id)
     }
 
-    suspend fun install(id: Int, packageName: String, stream: InputStream) {
+    suspend fun install(id: Int, packageName: String, stream: InputStream): Boolean {
         val tempFile = File(getTempDir(), "install_${id}_${System.currentTimeMillis()}.tmp")
-        try {
+        return try {
             withContext(Dispatchers.IO) {
                 copyWithProgress(id, stream, tempFile)
             }
             install(id, packageName, tempFile)
-        } catch (e: Exception) {
-            Log.e("SessionInstaller", "Install failed", e)
-            installLog.emitStatus(AppInstallStatus(success = false, id = id, snack = true, errorMessage = "Install Error: ${e.message}"))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e("SessionInstaller", "Install failed", error)
+            installLog.logError("Install failed", error)
+            installLog.emitStatus(
+                AppInstallStatus(
+                    success = false,
+                    id = id,
+                    snack = true,
+                    errorMessage = "Install Error: ${error.message}",
+                ),
+            )
+            false
         } finally {
             tempFile.delete()
         }
     }
 
-    fun getContext() = context
-
-    suspend fun install(id: Int, packageName: String, file: File) {
+    suspend fun install(id: Int, packageName: String, file: File): Boolean =
         if (isZipWithApks(file)) {
             installLog.log("Detected Bundle/XAPK for $packageName")
             installXapkFile(id, packageName, file)
         } else {
             install(id, packageName, listOf(file))
         }
-    }
 
-    private fun isZipWithApks(file: File): Boolean {
-        return try {
+    private fun isZipWithApks(file: File): Boolean =
+        runCatching {
             ZipFile(file).use { zip ->
                 zip.entries().asSequence().any {
                     it.name.endsWith(".apk", ignoreCase = true) && !it.isDirectory
                 }
             }
-        } catch (_: Exception) {
-            false
-        }
-    }
+        }.getOrDefault(defaultValue = false)
 
-    private suspend fun installXapkFile(id: Int, packageName: String, file: File) {
-        installLog.log("Extracting Bundle/XAPK for $packageName")
+    private suspend fun installXapkFile(id: Int, packageName: String, file: File): Boolean {
+        installLog.log("Extracting XAPK for $packageName")
         val tempDir = File(getTempDir(), "xapk_ext_${id}_${System.currentTimeMillis()}")
-        tempDir.mkdirs()
-        val apks = mutableListOf<File>()
-        try {
-            withContext(Dispatchers.IO) {
-                ZipFile(file).use { zip ->
-                    zip.entries().asSequence()
-                        .filter { it.name.endsWith(".apk", ignoreCase = true) && !it.isDirectory }
-                        .forEach { entry ->
-                            val name = entry.name.substringAfterLast("/")
-                            val tempFile = File(tempDir, name)
-                            zip.getInputStream(entry).use { input ->
-                                tempFile.outputStream().use { output ->
-                                    input.copyTo(output)
-                                }
-                            }
-                            apks.add(tempFile)
-                        }
-                }
+
+        return try {
+            val (apks, obbs) = withContext(Dispatchers.IO) {
+                extractXapkArchive(file, tempDir)
             }
 
             if (apks.isEmpty()) {
-                throw Exception("No APKs found in bundle")
+                throw IOException("No APK files found in bundle")
+            }
+            if (obbs.isNotEmpty()) {
+                if (!isRootInstallActive()) {
+                    throw IOException(
+                        "This XAPK includes OBB expansion data. Android protects Android/obb from regular apps; " +
+                            "enable Root Installation or use an installer that can install OBB data."
+                    )
+                }
+                installObbFiles(packageName, obbs)
             }
 
-            apks.sortByDescending { it.name.contains("base", ignoreCase = true) || it.length() > 5 * 1024 * 1024 }
-
             install(id, packageName, apks)
-
-        } catch (e: Exception) {
-            Log.e("SessionInstaller", "XAPK extraction failed", e)
-            installLog.log("Bundle error for $packageName: ${e.message}")
-            installLog.emitStatus(AppInstallStatus(success = false, id = id, snack = true, errorMessage = "Bundle Error: ${e.message}"))
-            tempDir.deleteRecursively()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e("SessionInstaller", "XAPK installation failed", error)
+            installLog.logError("XAPK installation failed for $packageName", error)
+            installLog.emitStatus(
+                AppInstallStatus(
+                    success = false,
+                    id = id,
+                    snack = true,
+                    errorMessage = "Bundle Error: ${error.message ?: "Unknown XAPK error"}",
+                ),
+            )
+            false
+        } finally {
+            withContext(Dispatchers.IO) { tempDir.deleteRecursively() }
         }
     }
 
-    suspend fun install(id: Int, packageName: String, files: List<File>) {
-        val rootEnabled = prefs.rootInstall.get() && withContext(Dispatchers.IO) { Shell.getShell().isRoot }
+    @Suppress("DEPRECATION")
+    private suspend fun installObbFiles(packageName: String, obbs: List<ExtractedObb>) = withContext(Dispatchers.IO) {
+        if (!packageNamePattern.matches(packageName)) {
+            throw IOException("XAPK contains an invalid package name")
+        }
 
-        if (rootEnabled) {
+        val destination = "${Environment.getExternalStorageDirectory().absolutePath}/Android/obb/$packageName"
+        val directoryResult = Shell.cmd("mkdir -p '$destination'").exec()
+        if (!directoryResult.isSuccess) {
+            throw IOException(
+                (directoryResult.out + directoryResult.err).joinToString("\n").ifBlank {
+                    "Could not create the OBB directory"
+                }
+            )
+        }
+
+        obbs.forEach { obb ->
+            val target = "$destination/${obb.fileName}"
+            val result = Shell.cmd("cp '${obb.file.absolutePath}' '$target' && chmod 644 '$target'").exec()
+            if (!result.isSuccess) {
+                throw IOException(
+                    (result.out + result.err).joinToString("\n").ifBlank {
+                        "Could not copy XAPK expansion data"
+                    }
+                )
+            }
+        }
+    }
+
+    suspend fun install(id: Int, packageName: String, files: List<File>): Boolean {
+        if (!packageNamePattern.matches(packageName)) {
+            installLog.emitStatus(
+                AppInstallStatus(
+                    success = false,
+                    id = id,
+                    snack = true,
+                    errorMessage = "Invalid APK bundle: package name is invalid"
+                )
+            )
+            return false
+        }
+
+        val entries = try {
+            createApkEntries(packageName, files)
+        } catch (error: Exception) {
+            installLog.logError("Invalid APK bundle", error)
+            installLog.emitStatus(
+                AppInstallStatus(
+                    success = false,
+                    id = id,
+                    snack = true,
+                    errorMessage = "Invalid APK bundle: ${error.message}"
+                )
+            )
+            return false
+        }
+
+        return if (isRootInstallActive()) {
             installLog.log("Using Root installer for $packageName")
-            runRootInstallFiles(id, packageName, files)
+            runRootInstallFiles(id, packageName, entries)
         } else {
             installLog.log("Using PackageInstaller for $packageName")
-            installNew(id, packageName, files)
+            installNew(id, packageName, entries)
         }
     }
+
+    private fun createApkEntries(packageName: String, files: List<File>): List<ApkEntry> {
+        if (files.isEmpty()) throw IOException("No APK files found")
+
+        val entries = files.map { file ->
+            val info = context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+            if (info == null) {
+                val fallbackInstallerName = fallbackInstallerName(file)
+                    ?: throw IOException("Could not read APK: ${file.name}")
+                if (!isApkArchive(file)) {
+                    throw IOException("Invalid split APK: ${file.name}")
+                }
+                ApkEntry(file, fallbackInstallerName)
+            } else {
+                if (info.packageName != packageName) {
+                    throw IOException("APK package ${info.packageName} does not match $packageName")
+                }
+
+                val splitName = info.splitNames.firstOrNull()?.takeIf(String::isNotBlank)
+                if (splitName != null && !splitName.matches(Regex("[A-Za-z0-9_.-]+"))) {
+                    throw IOException("Invalid APK split name")
+                }
+                ApkEntry(file, splitName?.let { "$it.apk" } ?: "base.apk")
+            }
+        }
+
+        if (entries.none { it.installerName == "base.apk" }) {
+            throw IOException("Bundle is missing its base APK")
+        }
+        if (entries.map { it.installerName }.toSet().size != entries.size) {
+            throw IOException("Bundle contains duplicate APK splits")
+        }
+        return entries
+    }
+
+    private fun fallbackInstallerName(file: File): String? {
+        val archiveName = file.name
+        if (!archiveName.endsWith(".apk", ignoreCase = true)) return null
+
+        val baseName = archiveName.dropLast(".apk".length)
+        val installerName = when {
+            baseName.equals("base", ignoreCase = true) -> "base.apk"
+            baseName.startsWith("split_", ignoreCase = true) -> "$baseName.apk"
+            baseName.startsWith("config.", ignoreCase = true) ||
+                baseName.startsWith("config_", ignoreCase = true) -> "split_$baseName.apk"
+            else -> return null
+        }
+        return installerName.takeIf { it.matches(Regex("[A-Za-z0-9_.-]+\\.apk", RegexOption.IGNORE_CASE)) }
+    }
+
+    private fun isApkArchive(file: File): Boolean =
+        runCatching {
+            ZipFile(file).use { zip -> zip.getEntry("AndroidManifest.xml") != null }
+        }.getOrDefault(defaultValue = false)
 
     private fun copyWithProgress(id: Int, input: InputStream, output: File) {
         val buffer = ByteArray(128 * 1024)
@@ -171,85 +293,130 @@ class SessionInstaller(
                 outStream.flush()
             }
         }
-        if (totalRead == 0L) throw Exception("Empty stream")
+        if (totalRead == 0L) throw IOException("Empty stream")
     }
 
-    private suspend fun runRootInstallFiles(id: Int, packageName: String, files: List<File>) = withContext(Dispatchers.IO) {
-        val tmpFiles = mutableListOf<String>()
+    private suspend fun runRootInstallFiles(
+        id: Int,
+        packageName: String,
+        entries: List<ApkEntry>
+    ): Boolean = withContext(Dispatchers.IO) {
+        val tempPaths = mutableListOf<String>()
         try {
-            files.forEach { file ->
-                val tmpPath = "/data/local/tmp/${file.name}"
-                Shell.cmd("rm -f '$tmpPath'").exec()
-                Shell.cmd("cp '${file.absolutePath}' '$tmpPath' || cat '${file.absolutePath}' > '$tmpPath'").exec()
-                Shell.cmd("chmod 666 '$tmpPath'").exec()
-                tmpFiles.add(tmpPath)
+            entries.forEachIndexed { index, entry ->
+                val tempPath = "/data/local/tmp/apkupdater_${id}_$index.apk"
+                tempPaths.add(tempPath)
+
+                Shell.cmd("rm -f '$tempPath'").exec()
+                val copy = Shell.cmd(
+                    "cp '${entry.file.absolutePath}' '$tempPath' || cat '${entry.file.absolutePath}' > '$tempPath'"
+                ).exec()
+                if (!copy.isSuccess) {
+                    throw IOException((copy.out + copy.err).joinToString("\n").ifBlank { "Could not copy APK for root install" })
+                }
+                val chmod = Shell.cmd("chmod 666 '$tempPath'").exec()
+                if (!chmod.isSuccess) {
+                    throw IOException((chmod.out + chmod.err).joinToString("\n").ifBlank { "Could not prepare APK for root install" })
+                }
             }
 
             val flags = "-r -d -t"
             val bypassFlag = if (Build.VERSION.SDK_INT >= 34) " --bypass-low-target-sdk-block" else ""
+            installLog.log("Root: Installing $packageName (${entries.size} files)")
 
-            installLog.log("Root: Installing $packageName (${files.size} files)")
-
-            val res = if (files.size == 1) {
-                val r = Shell.cmd("pm install $flags$bypassFlag '${tmpFiles[0]}'").exec()
-                if (r.isSuccess) r else {
-                    runSessionRootInstall(tmpFiles, bypassFlag)
-                }
+            val result = if (entries.size == 1) {
+                val direct = Shell.cmd("pm install $flags$bypassFlag '${tempPaths.first()}'").exec()
+                if (direct.isSuccess) direct else runSessionRootInstall(
+                    entries.mapIndexed { index, entry ->
+                        entry.installerName.removeSuffix(".apk") to tempPaths[index]
+                    },
+                    bypassFlag
+                )
             } else {
-                runSessionRootInstall(tmpFiles, bypassFlag)
+                runSessionRootInstall(
+                    entries.mapIndexed { index, entry ->
+                        entry.installerName.removeSuffix(".apk") to tempPaths[index]
+                    },
+                    bypassFlag
+                )
             }
 
-            if (!res.isSuccess) {
-                val lastError = (res.out + res.err).joinToString("\n")
-                installLog.log("Root Error: $packageName - $lastError")
-
-                var friendlyError = lastError
-                if (lastError.contains("REJECTED_BY_BUILDTYPE") || lastError.contains("UPDATE_INCOMPATIBLE") || lastError.contains("signatures do not match") || lastError.contains("-3001")) {
-                    friendlyError = "Signature Mismatch: Update signature does not match installed version. Uninstall the app first to update."
-                } else if (lastError.contains("INSTALL_FAILED_MISSING_SHARED_LIBRARY")) {
-                    friendlyError = "Missing shared library (e.g. TrichromeLibrary)"
-                } else if (lastError.contains("is a persistent app")) {
-                    friendlyError = "Persistent system apps cannot be updated this way"
-                } else if (lastError.contains("VERIFICATION_FAILURE") || lastError.contains("BLOCKED")) {
-                    friendlyError = "Blocked by Google Play Protect. Tap 'More details' -> 'Install anyway' in system popup."
-                }
-
-                installLog.emitStatus(AppInstallStatus(success = false, id = id, snack = true, errorMessage = "Root failed: $friendlyError"))
+            if (!result.isSuccess) {
+                val rawError = (result.out + result.err).joinToString("\n")
+                installLog.log("Root Error: $packageName - $rawError")
+                installLog.emitStatus(
+                    AppInstallStatus(
+                        success = false,
+                        id = id,
+                        snack = true,
+                        errorMessage = "Root failed: ${friendlyRootError(rawError)}"
+                    )
+                )
             } else {
                 installLog.log("Root: $packageName success")
                 installLog.emitStatus(AppInstallStatus(success = true, id = id, snack = true))
             }
-        } catch (e: Exception) {
-            installLog.emitStatus(AppInstallStatus(success = false, id = id, snack = true, errorMessage = "Root Crash: ${e.message}"))
+            result.isSuccess
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            installLog.logError("Root install error for $packageName", error)
+            installLog.emitStatus(
+                AppInstallStatus(
+                    success = false,
+                    id = id,
+                    snack = true,
+                    errorMessage = "Root Crash: ${error.message}",
+                ),
+            )
+            false
         } finally {
-            tmpFiles.forEach { Shell.cmd("rm -f '$it'").exec() }
+            tempPaths.forEach { Shell.cmd("rm -f '$it'").exec() }
         }
     }
 
-    private fun runSessionRootInstall(tmpFiles: List<String>, bypassFlag: String): Shell.Result {
+    private fun friendlyRootError(message: String): String = when {
+        message.contains("REJECTED_BY_BUILDTYPE", true) ||
+            message.contains("UPDATE_INCOMPATIBLE", true) ||
+            message.contains("signatures do not match", true) ||
+            message.contains("-3001") ->
+            "Signature Mismatch: Update signature does not match installed version. Uninstall the app first to update."
+
+        message.contains("INSTALL_FAILED_MISSING_SHARED_LIBRARY", true) ->
+            "Missing shared library (e.g. TrichromeLibrary)"
+
+        message.contains("is a persistent app", true) ->
+            "Persistent system apps cannot be updated this way"
+
+        message.contains("VERIFICATION_FAILURE", true) || message.contains("BLOCKED", true) ->
+            "Blocked by Google Play Protect. Tap 'More details' -> 'Install anyway' in system popup."
+
+        else -> message
+    }
+
+    private fun runSessionRootInstall(
+        entries: List<Pair<String, String>>,
+        bypassFlag: String
+    ): Shell.Result {
         val flags = "-r -d -t"
-        val createRes = Shell.cmd("pm install-create $flags$bypassFlag").exec()
-        val sessionId = createRes.out.firstOrNull { it.contains("Success: created install session [") }
-            ?.substringAfter("[")?.substringBefore("]")
+        val createResult = Shell.cmd("pm install-create $flags$bypassFlag").exec()
+        val sessionId = createResult.out.firstOrNull { it.contains("Success: created install session [") }
+            ?.substringAfter("[")
+            ?.substringBefore("]")
 
-        if (sessionId == null) {
-            return createRes
-        }
+        if (sessionId == null) return createResult
 
-        var allWritesOk = true
-        tmpFiles.forEachIndexed { index, path ->
-            val writeRes = Shell.cmd("pm install-write $sessionId split$index '$path'").exec()
-            if (!writeRes.isSuccess) {
-                allWritesOk = false
+        entries.forEach { (splitName, path) ->
+            val writeResult = Shell.cmd("pm install-write $sessionId '$splitName' '$path'").exec()
+            if (!writeResult.isSuccess) {
+                Shell.cmd("pm install-abandon $sessionId").exec()
+                return writeResult
             }
         }
 
-        return if (allWritesOk) {
-            Shell.cmd("pm install-commit $sessionId").exec()
-        } else {
-            Shell.cmd("pm install-abandon $sessionId").exec()
-            createRes
-        }
+        val commitResult = Shell.cmd("pm install-commit $sessionId").exec()
+        if (!commitResult.isSuccess) Shell.cmd("pm install-abandon $sessionId").exec()
+        return commitResult
     }
 
     private fun getTempDir(): File {
@@ -261,7 +428,7 @@ class SessionInstaller(
     private fun installNew(
         id: Int,
         packageName: String,
-        files: List<File>
+        entries: List<ApkEntry>
     ): Boolean {
         val packageInstaller = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -275,42 +442,54 @@ class SessionInstaller(
 
         params.setAppPackageName(packageName)
         if (Build.VERSION.SDK_INT >= 33) params.setPackageSource(PackageInstaller.PACKAGE_SOURCE_STORE)
+        params.setSize(entries.sumOf { it.file.length() })
 
-        val totalSize = files.sumOf { it.length() }
-        params.setSize(totalSize)
-
+        var createdSessionId: Int? = null
         return try {
             val sessionId = packageInstaller.createSession(params)
+            createdSessionId = sessionId
+            activeSessions[id] = sessionId
             installLog.currentInstallId = id
-            packageInstaller.openSession(sessionId).use { session ->
-                var baseFound = false
-                files.forEachIndexed { index, file ->
-                    val info = context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
-                    val isBase = (info != null && (info.packageName == packageName || files.size == 1)) || file.name.contains("base", ignoreCase = true)
-                    val name = if (isBase && !baseFound) {
-                        baseFound = true
-                        "base.apk"
-                    } else {
-                        "split_$index.apk"
-                    }
 
-                    file.inputStream().use { input ->
-                        session.openWrite(name, 0, file.length()).use { output ->
+            packageInstaller.openSession(sessionId).use { session ->
+                entries.forEach { entry ->
+                    entry.file.inputStream().use { input ->
+                        session.openWrite(entry.installerName, 0, entry.file.length()).use { output ->
                             input.copyTo(output)
+                            session.fsync(output)
                         }
                     }
                 }
-                val broadcastIntent = Intent(INSTALL_ACTION).apply {
-                    setPackage(context.packageName)
+
+                val broadcastIntent = Intent(context, InstallReceiver::class.java).apply {
+                    action = INSTALL_ACTION
+                    putExtra(EXTRA_INSTALL_ID, id)
                     putExtra(PackageInstaller.EXTRA_SESSION_ID, sessionId)
                 }
-                val pending = PendingIntent.getBroadcast(context, sessionId, broadcastIntent, FLAG_UPDATE_CURRENT or FLAG_MUTABLE)
+                val pending = PendingIntent.getBroadcast(
+                    context,
+                    sessionId,
+                    broadcastIntent,
+                    FLAG_UPDATE_CURRENT or FLAG_MUTABLE
+                )
                 session.commit(pending.intentSender)
             }
             true
-        } catch (e: Exception) {
-            Log.e("SessionInstaller", "Session failed", e)
-            installLog.emitStatus(AppInstallStatus(success = false, id = id, snack = true, errorMessage = "Session failure: ${e.message}"))
+        } catch (error: Exception) {
+            createdSessionId?.let { sessionId ->
+                activeSessions.remove(id, sessionId)
+                runCatching { packageInstaller.abandonSession(sessionId) }
+            }
+            Log.e("SessionInstaller", "Session failed", error)
+            installLog.logError("PackageInstaller session failed", error)
+            installLog.emitStatus(
+                AppInstallStatus(
+                    success = false,
+                    id = id,
+                    snack = true,
+                    errorMessage = "Session failure: ${error.message}"
+                )
+            )
             false
         }
     }

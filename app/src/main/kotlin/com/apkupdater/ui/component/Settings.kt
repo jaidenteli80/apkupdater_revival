@@ -1,7 +1,7 @@
 package com.apkupdater.ui.component
 
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +16,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.ExposedDropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
@@ -24,9 +25,11 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -38,6 +41,7 @@ import androidx.compose.ui.Alignment.Companion.CenterEnd
 import androidx.compose.ui.Alignment.Companion.CenterStart
 import androidx.compose.ui.Alignment.Companion.CenterVertically
 import androidx.compose.ui.Alignment.Companion.Start
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.painterResource
@@ -49,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.apkupdater.R
 
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SliderSetting(
     getValue: () -> Float,
@@ -64,18 +69,20 @@ fun SliderSetting(
         .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
 ) {
     var position by remember { mutableFloatStateOf(getValue()) }
+    val sliderState = remember(valueRange, steps) {
+        SliderState(value = position, steps = steps, trackRange = valueRange)
+    }
     Icon(painterResource(id = icon), text, Modifier.align(CenterVertically))
     Column(Modifier.padding(start = 8.dp).fillMaxWidth()) {
         Box(Modifier.fillMaxWidth()) {
             Text(text, Modifier.align(CenterStart).padding(start = 8.dp))
-            Text("${getValue().toInt()}", Modifier.align(CenterEnd).padding(end = 8.dp))
+            Text("${position.toInt()}", Modifier.align(CenterEnd).padding(end = 8.dp))
         }
         Slider(
-            value = position,
-            valueRange = valueRange,
-            steps = steps,
+            state = sliderState,
             onValueChange = {
                 position = it
+                sliderState.value = it
                 setValue(it)
             },
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
@@ -118,11 +125,30 @@ fun SwitchSetting(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     text: String,
-    @DrawableRes icon: Int = R.drawable.ic_system
+    @DrawableRes icon: Int = R.drawable.ic_system,
+    optimistic: Boolean = true
 ) {
-    Box (Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 16.dp).clickable {
-        onCheckedChange(!checked)
-    }) {
+    var displayedChecked by remember { mutableStateOf(checked) }
+    LaunchedEffect(checked) {
+        displayedChecked = checked
+    }
+
+    val updateChecked: (Boolean) -> Unit = { newValue ->
+        if (optimistic) displayedChecked = newValue
+        onCheckedChange(newValue)
+    }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(60.dp)
+            .padding(horizontal = 16.dp)
+            .toggleable(
+                value = displayedChecked,
+                role = Role.Switch,
+                onValueChange = updateChecked
+            )
+    ) {
         Row(Modifier.align(CenterStart)) {
             Icon(
                 painterResource(id = icon),
@@ -132,8 +158,8 @@ fun SwitchSetting(
             Text(text, Modifier.align(CenterVertically))
         }
         Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
+            checked = displayedChecked,
+            onCheckedChange = null,
             modifier = Modifier.align(CenterEnd)
         )
     }
@@ -151,7 +177,13 @@ fun DropDownSetting(
     width: Int = 100
 ) = Box(Modifier.padding(top = 16.dp, start = 16.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth()) {
     var expanded by remember { mutableStateOf(false) }
-    var selectedOptionText by remember { mutableStateOf(options[getValue()]) }
+    var selectedIndex by remember(options) {
+        mutableIntStateOf(getValue().coerceIn(options.indices))
+    }
+    LaunchedEffect(options, getValue()) {
+        selectedIndex = getValue().coerceIn(options.indices)
+    }
+    val selectedOptionText = options.getOrNull(selectedIndex).orEmpty()
 
     Row(Modifier.align(CenterStart)) {
         Icon(
@@ -169,8 +201,9 @@ fun DropDownSetting(
         OutlinedTextField(
             readOnly = true,
             value = selectedOptionText,
-            onValueChange = { setValue(options.indexOf(it)) },
-            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).clickable { expanded = !expanded },
+            onValueChange = {},
+            singleLine = true,
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable),
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             colors = ExposedDropdownMenuDefaults.textFieldColors()
         )
@@ -182,7 +215,7 @@ fun DropDownSetting(
                 DropdownMenuItem(
                     text = { Text(text = option) },
                     onClick = {
-                        selectedOptionText = option
+                        selectedIndex = i
                         expanded = false
                         setValue(i)
                     }
