@@ -7,9 +7,9 @@ For help, contact me on Discord: **jtech2015_48981**.
 
 [![Android Build](https://github.com/jaidenteli80/apkupdater_revival/actions/workflows/build.yml/badge.svg)](https://github.com/jaidenteli80/apkupdater_revival/actions/workflows/build.yml)
 
-**APKUpdater** is an open-source tool that simplifies the process of **finding updates** for your installed apps. It provides functionality similar to an app store, but instead of depending on a single source, it aggregates results from **APKMirror**, **Aptoide**, **F-Droid**, **IzzyOnDroid**, **APKPure**, **GitLab**, **GitHub**, and **Google Play**.
+**APKUpdater Revival** is an open-source tool that simplifies the process of **finding updates** for your installed apps. It provides functionality similar to an app store, but instead of depending on a single source, it aggregates results from **APKMirror**, **Aptoide**, **F-Droid**, **IzzyOnDroid**, **APKPure**, **GitLab**, **GitHub**, and **Google Play**.
 
-This revival is based on the APKUpdater 3.x codebase, which is a full rewrite using modern technologies like **Jetpack Compose**, **Flow**, and **WorkManager**.
+This revival is based on the APKUpdater Revival 3.x codebase, which is a full rewrite using modern technologies like **Jetpack Compose**, **Flow**, and **WorkManager**.
 
 ## Features
 
@@ -56,6 +56,6 @@ Existing translation credits:
 - **Bug reports:** [GitHub Issues](https://github.com/jaidenteli80/apkupdater_revival/issues)
 - **Pull requests:** [Contribute on GitHub](https://github.com/jaidenteli80/apkupdater_revival/pulls)
 - **Help:** Discord — **jtech2015_48981**
-- 
+
 **Repository:** [jaidenteli80/apkupdater_revival](https://github.com/jaidenteli80/apkupdater_revival)  
 **Original project:** [rumboalla/apkupdater](https://github.com/rumboalla/apkupdater)
